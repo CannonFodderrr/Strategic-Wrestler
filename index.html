@@ -51,8 +51,8 @@
     .header-banner {
       display: block;
       width: 100%;
-      height: 104px;
-      max-height: 104px;
+      height: 130px;
+      max-height: 130px;
       border-radius: 8px;
       border: 1.5px solid var(--gold);
       background: var(--panel);
@@ -133,7 +133,7 @@
     .badge strong { color: var(--gold); }
 
     /* Scope Bar */
-    .scope-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; background: var(--panel); border: 1px solid var(--panelLine); padding: 0 6px; border-radius: 6px; margin-bottom: 4px; font-size: 12px; gap: 2px; line-height: 1.15; }
+    .scope-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; background: var(--panel); border: 1px solid var(--panelLine); padding: 10px 10px; border-radius: 6px; margin-bottom: 4px; font-size: 12px; gap: 6px; line-height: 1.15; }
     .scope-bar select { background: var(--mat); color: var(--chalk); border: 1px solid var(--panelLine); border-radius: 4px; padding: 0 4px; font-size: 12px; outline: none; min-height: 20px; line-height: 1.1; }
     .scope-bar .btn-toolbar { padding: 1px 8px; font-size: 12px; min-height: 20px; line-height: 1.1; font-weight: 700; }
     .scope-bar .sw-io-badge { width: 18px; height: 18px; font-size: 10px; }
@@ -2287,6 +2287,7 @@
     let recordBookScope = "season"; // 'season' | 'career'  (season = best single-season marks all-time)
     let recordBookDivision = "All"; // 'All' | 'Boys' | 'Girls'
     let recordBookStyle = "Folkstyle"; // Folkstyle | Freestyle | Greco — separate books per style
+    let boutSheetEdit = null; // { matchId, weight } for Official Bout Sheet name/stats editor
     let recordBookIncludeExh = false; // when true, Exh matches count in Record Book
     let recordBookExpanded = {}; // sectionKey -> true when showing top 10
     /** Persistent record book (survives season switches; included in Save). Varsity only. Separate by style. */
@@ -12349,17 +12350,17 @@ async function testClipServerConnection() {
               <div style="font-size:14px; font-weight:800; color:var(--gold); text-transform:uppercase;">Official Bout Sheet</div>
               <div style="font-size:11px; color:var(--muted);">${swEsc(season.name)} · ${activeBout ? `${swEsc(activeBout.date)} [${swEsc(activeBout.type)}] vs ${swEsc(activeBout.opponentTeam)} (${swEsc(activeBout.division)})` : 'All Season Events'}</div>
             </div>
-            <div style="display:flex; gap:8px; align-items:center;">
-              <button class="btn btn-gold" onclick="openExpandedBoutSheet()">View Expanded Bout Sheet</button>
-              <button class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="quickScoreFromMatScorer()" title="Import MatScorer JSON results into this event">Quick Score / Stat</button>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="quickScoreFromMatScorer()" title="Import MatScorer JSON results into this event">MatScorer Quick Score</button>
+              <button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="openExpandedBoutSheet()">Expanded Bout Sheet</button>
               ${activeBout && store.activeBoutId && store.activeBoutId !== "all" ? (
                 isSeasonLocked()
                   ? (activeBout.finalized
-                      ? `<button class="btn btn-gold" style="opacity:0.45; cursor:not-allowed;" disabled title="Season is locked">Event Finalized</button>`
-                      : `<button class="btn btn-green" style="opacity:0.45; cursor:not-allowed;" disabled title="Season is locked">Season Locked</button>`)
+                      ? `<button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px; opacity:0.45; cursor:not-allowed;" disabled title="Season is locked">Event Finalized</button>`
+                      : `<button class="btn btn-green" style="padding:8px 14px; font-size:12px; min-height:34px; opacity:0.45; cursor:not-allowed;" disabled title="Season is locked">Season Locked</button>`)
                   : (activeBout.finalized
-                      ? `<button class="btn btn-gold" onclick="reopenDualMeet()">Reopen</button>`
-                      : `<button class="btn btn-green" onclick="finalizeDualMeet(${teamScoreOur}, ${teamScoreOpp})">Finalize</button>`)
+                      ? `<button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="reopenDualMeet()">Reopen</button>`
+                      : `<button class="btn btn-green" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="finalizeDualMeet(${teamScoreOur}, ${teamScoreOpp})">Finalize</button>`)
               ) : ''}
               <div style="text-align:right; margin-left:10px;">
                 <span style="font-size:20px; font-weight:800; color:var(--green);">${swEsc(teamScoreOur)}</span>
@@ -12410,106 +12411,320 @@ async function testClipServerConnection() {
     }
 
     
+    
     function openBoutSheetNameEditor(matchId, weight, side) {
-      // side: 'our' | 'opp' ; matchId may be empty for unscored weights
-      if (typeof guardSeasonLocked === "function" && guardSeasonLocked("editing bout sheet names")) return;
+      // Opens SW modal for names + basic stats (works before/after Scout scoring)
+      if (typeof guardSeasonLocked === "function" && guardSeasonLocked("editing bout sheet")) return;
       const season = getActiveSeason();
       if (!season) return;
       const activeBout = typeof getActiveBout === "function" ? getActiveBout() : null;
       if (!activeBout || !store.activeBoutId || store.activeBoutId === "all") {
-        return toast("Select a specific event before editing names.", "info", 4000);
+        return toast("Select a specific event before editing bout sheet entries.", "info", 4000);
       }
-      let match = matchId ? (season.matches || []).find(m => m.id === matchId) : null;
-      if (side === "our") {
-        const current = match
-          ? ((season.roster || []).find(w => w.id === match.wrestlerId) || {}).name || match.wrestlerName || ""
-          : ((season.roster || []).find(w => String(w.weightClass) === String(weight) && (w.level || "Varsity") === "Varsity") || {}).name || "";
-        const next = prompt("Home / our athlete name for " + weight + " lbs:", current || "");
-        if (next == null) return;
-        const name = String(next).trim();
-        if (!name) return toast("Name cannot be empty.", "error");
-        // Prefer matching existing roster by name
-        let wrestler = (season.roster || []).find(w => String(w.name || "").trim().toLowerCase() === name.toLowerCase());
-        if (!wrestler) {
-          // create lightweight roster entry so bout sheet can show the name
-          wrestler = {
-            id: makeId("w"),
-            name,
-            weightClass: String(weight || ""),
-            level: "Varsity",
-            division: activeBout.division === "Girls" ? "Girls" : "Boys"
-          };
-          season.roster.push(wrestler);
-        } else if (weight) {
-          wrestler.weightClass = String(weight);
-        }
-        if (!match) {
-          match = {
-            id: makeId("m"),
-            boutId: activeBout.id,
-            wrestlerId: wrestler.id,
-            wrestlerName: wrestler.name,
-            opponent: "",
-            opponentName: "",
-            assignedWeight: String(weight || ""),
-            level: "Varsity",
-            date: activeBout.date || "",
-            events: []
-          };
-          if (!Array.isArray(season.matches)) season.matches = [];
-          season.matches.push(match);
-        } else {
-          match.wrestlerId = wrestler.id;
-          match.wrestlerName = wrestler.name;
-          match.assignedWeight = String(weight || match.assignedWeight || "");
-        }
-        persist();
-        render();
-        toast("Updated home athlete name.", "success", 2500);
-        return;
-      }
-      // opponent
-      const currentOpp = match
-        ? (match.opponent || match.opponentName || "")
-        : (activeBout.opponentRoster || []).find(o => String(o.weightClass) === String(weight))
-          ? ((activeBout.opponentRoster || []).find(o => String(o.weightClass) === String(weight)).name || "")
-          : "";
-      const next = prompt("Opponent athlete name for " + weight + " lbs:", currentOpp || "");
-      if (next == null) return;
-      const name = String(next).trim();
-      if (!name) return toast("Name cannot be empty.", "error");
-      if (!Array.isArray(activeBout.opponentRoster)) activeBout.opponentRoster = [];
-      let oppEntry = activeBout.opponentRoster.find(o => String(o.weightClass) === String(weight));
-      if (!oppEntry) {
-        oppEntry = { name, weightClass: String(weight || "") };
-        activeBout.opponentRoster.push(oppEntry);
-      } else {
-        oppEntry.name = name;
+      boutSheetEdit = {
+        matchId: matchId || "",
+        weight: String(weight || ""),
+        focusSide: side || "our"
+      };
+      activeModal = "bout-sheet-edit";
+      renderModal();
+    }
+
+    function boutSheetBasicStatDefs() {
+      // Codes map to taxonomy categories so Stats / Record Book count them correctly
+      return [
+        { code: "T3", label: "T3", category: "Takedown", move: "Takedown", detail: "Takedown", points: 3, kind: "score" },
+        { code: "R2", label: "R2", category: "Reversal", move: "Reversal", detail: "Reversal", points: 2, kind: "score" },
+        { code: "E1", label: "E1", category: "Escape", move: "Escape", detail: "Escape", points: 1, kind: "score" },
+        { code: "N2", label: "N2", category: "Near Fall / Pin", move: "2-Point NF", detail: "2-Point NF", points: 2, kind: "score" },
+        { code: "N3", label: "N3", category: "Near Fall / Pin", move: "3-Point NF", detail: "3-Point NF", points: 3, kind: "score" },
+        { code: "N4", label: "N4", category: "Near Fall / Pin", move: "4-Point NF", detail: "4-Point NF", points: 4, kind: "score" },
+        { code: "N5", label: "N5", category: "Near Fall / Pin", move: "5-Point NF", detail: "5-Point NF", points: 5, kind: "score" },
+        { code: "P1", label: "P1", category: "Penalty/DQ", move: "Penalty", detail: "Penalty", points: 1, kind: "penalty" },
+        { code: "P2", label: "P2", category: "Penalty/DQ", move: "Penalty", detail: "Penalty", points: 2, kind: "penalty" },
+        { code: "Pin", label: "Pin", category: "Near Fall / Pin", move: "Pin / Fall", detail: "Pin / Fall", points: 0, kind: "terminal" },
+        { code: "FF", label: "FF", category: "Penalty/DQ", move: "Forfeit", detail: "Forfeit", points: 6, kind: "terminal" },
+        { code: "DQ", label: "DQ", category: "Penalty/DQ", move: "DQ", detail: "DQ", points: 6, kind: "terminal" }
+      ];
+    }
+
+    function ensureBoutSheetMatch(season, bout, weight, ourName, oppName) {
+      let match = null;
+      const mid = boutSheetEdit && boutSheetEdit.matchId;
+      if (mid) match = (season.matches || []).find(m => m.id === mid) || null;
+      if (!match && weight) {
+        match = (season.matches || []).find(m =>
+          m.boutId === bout.id && String(m.assignedWeight || "") === String(weight)
+        ) || null;
       }
       if (!match) {
         match = {
           id: makeId("m"),
-          boutId: activeBout.id,
+          boutId: bout.id,
           wrestlerId: null,
-          wrestlerName: "",
-          opponent: name,
-          opponentName: name,
+          wrestlerName: ourName || "",
+          opponent: oppName || "",
+          opponentName: oppName || "",
           assignedWeight: String(weight || ""),
           level: "Varsity",
-          date: activeBout.date || "",
-          events: []
+          date: bout.date || "",
+          events: [],
+          source: "bout-sheet-edit"
         };
         if (!Array.isArray(season.matches)) season.matches = [];
         season.matches.push(match);
-      } else {
-        match.opponent = name;
-        match.opponentName = name;
-        match.assignedWeight = String(weight || match.assignedWeight || "");
       }
-      persist();
-      render();
-      toast("Updated opponent name.", "success", 2500);
+      boutSheetEdit.matchId = match.id;
+      return match;
     }
+
+    function resolveBoutSheetOurWrestler(season, bout, match, ourName, weight) {
+      const name = String(ourName || "").trim();
+      if (!name) {
+        match.wrestlerId = null;
+        match.wrestlerName = "";
+        return null;
+      }
+      let wrestler = (season.roster || []).find(w =>
+        String(w.name || "").trim().toLowerCase() === name.toLowerCase()
+      );
+      if (!wrestler) {
+        wrestler = {
+          id: makeId("w"),
+          name,
+          weightClass: String(weight || match.assignedWeight || ""),
+          level: match.level || "Varsity",
+          division: bout.division === "Girls" ? "Girls" : "Boys"
+        };
+        season.roster.push(wrestler);
+      } else if (weight) {
+        wrestler.weightClass = String(weight);
+      }
+      match.wrestlerId = wrestler.id;
+      match.wrestlerName = wrestler.name;
+      return wrestler;
+    }
+
+    function syncBoutSheetMatchEventsToSeason(season, match) {
+      if (!season || !match) return;
+      if (!Array.isArray(season.events)) season.events = [];
+      // Drop prior season events for this match (rebuild from match.events)
+      season.events = season.events.filter(e => e.matchId !== match.id);
+      const local = Array.isArray(match.events) ? match.events : [];
+      local.forEach(e => {
+        const copy = Object.assign({}, e, {
+          matchId: match.id,
+          wrestlerId: match.wrestlerId || e.wrestlerId || null,
+          boutId: match.boutId
+        });
+        season.events.push(copy);
+      });
+    }
+
+    function saveBoutSheetEditFromForm() {
+      if (typeof guardSeasonLocked === "function" && guardSeasonLocked("saving bout sheet")) return;
+      const season = getActiveSeason();
+      const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
+      if (!season || !bout || !boutSheetEdit) return;
+      const ourNameEl = document.getElementById("bse-our-name");
+      const oppNameEl = document.getElementById("bse-opp-name");
+      const ourName = ourNameEl ? ourNameEl.value.trim() : "";
+      const oppName = oppNameEl ? oppNameEl.value.trim() : "";
+      const weight = boutSheetEdit.weight || "";
+      const match = ensureBoutSheetMatch(season, bout, weight, ourName, oppName);
+      resolveBoutSheetOurWrestler(season, bout, match, ourName, weight);
+      match.opponent = oppName;
+      match.opponentName = oppName;
+      if (weight) match.assignedWeight = String(weight);
+      if (!Array.isArray(match.events)) match.events = [];
+      // Keep opponent roster in sync for empty weights
+      if (oppName) {
+        if (!Array.isArray(bout.opponentRoster)) bout.opponentRoster = [];
+        let oppEntry = bout.opponentRoster.find(o => String(o.weightClass) === String(weight));
+        if (!oppEntry) {
+          oppEntry = { name: oppName, weightClass: String(weight || "") };
+          bout.opponentRoster.push(oppEntry);
+        } else {
+          oppEntry.name = oppName;
+        }
+      }
+      syncBoutSheetMatchEventsToSeason(season, match);
+      try { persist(); } catch (e) {}
+      toast("Bout sheet entry saved. Stats updated.", "success", 3000);
+      closeModal();
+      boutSheetEdit = null;
+      render();
+    }
+
+    function boutSheetAddBasicStat(code, scoredBy) {
+      // scoredBy: 'our' | 'opp' — who receives the scoring action on the sheet
+      const season = getActiveSeason();
+      const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
+      if (!season || !bout || !boutSheetEdit) return;
+      const def = boutSheetBasicStatDefs().find(d => d.code === code);
+      if (!def) return;
+      const ourNameEl = document.getElementById("bse-our-name");
+      const oppNameEl = document.getElementById("bse-opp-name");
+      const ourName = ourNameEl ? ourNameEl.value.trim() : "";
+      const oppName = oppNameEl ? oppNameEl.value.trim() : "";
+      const match = ensureBoutSheetMatch(season, bout, boutSheetEdit.weight, ourName, oppName);
+      if (ourName) resolveBoutSheetOurWrestler(season, bout, match, ourName, boutSheetEdit.weight);
+      if (oppName) {
+        match.opponent = oppName;
+        match.opponentName = oppName;
+      }
+      if (!Array.isArray(match.events)) match.events = [];
+
+      // Direction semantics match Scout / classifyMatchResult / accumulateMatchPoints
+      let direction = "offense";
+      if (def.kind === "score") {
+        direction = scoredBy === "our" ? "offense" : "defense";
+      } else if (def.kind === "penalty") {
+        // Penalty on opponent → we score (direction defense); penalty on us → they score (offense)
+        direction = scoredBy === "our" ? "defense" : "offense";
+      } else if (def.kind === "terminal") {
+        // Pin/FF/DQ by us (we win) = offense; against us = defense
+        direction = scoredBy === "our" ? "offense" : "defense";
+      }
+
+      const ev = {
+        id: makeId("evt"),
+        matchId: match.id,
+        wrestlerId: match.wrestlerId || null,
+        boutId: match.boutId,
+        period: "P1",
+        category: def.category,
+        move: def.move,
+        detail: def.detail,
+        direction,
+        outcome: "success",
+        points: def.points,
+        timestamp: "0:00",
+        source: "bout-sheet-quick",
+        quickCode: def.code,
+        ts: Date.now()
+      };
+      match.events.push(ev);
+      syncBoutSheetMatchEventsToSeason(season, match);
+      try { persist(); } catch (e) {}
+      renderModal();
+    }
+
+    function boutSheetRemoveEvent(eventId) {
+      const season = getActiveSeason();
+      const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
+      if (!season || !bout || !boutSheetEdit) return;
+      const match = (season.matches || []).find(m => m.id === boutSheetEdit.matchId);
+      if (!match || !Array.isArray(match.events)) return;
+      match.events = match.events.filter(e => e.id !== eventId);
+      syncBoutSheetMatchEventsToSeason(season, match);
+      try { persist(); } catch (e) {}
+      renderModal();
+    }
+
+    function boutSheetClearQuickEvents() {
+      const season = getActiveSeason();
+      if (!season || !boutSheetEdit || !boutSheetEdit.matchId) return;
+      const match = (season.matches || []).find(m => m.id === boutSheetEdit.matchId);
+      if (!match) return;
+      if (!confirm("Clear all quick-score events on this bout sheet entry?")) return;
+      match.events = (match.events || []).filter(e => e.source !== "bout-sheet-quick");
+      syncBoutSheetMatchEventsToSeason(season, match);
+      try { persist(); } catch (e) {}
+      renderModal();
+    }
+
+    function renderBoutSheetEditModalHtml() {
+      const season = getActiveSeason();
+      const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
+      if (!season || !bout || !boutSheetEdit) {
+        return `<div class="modal-overlay" onclick="closeModal()"><div class="modal-box" onclick="event.stopPropagation()"><p>No entry selected.</p><button class="btn btn-gold" onclick="closeModal()">Close</button></div></div>`;
+      }
+      const weight = boutSheetEdit.weight || "";
+      let match = boutSheetEdit.matchId
+        ? (season.matches || []).find(m => m.id === boutSheetEdit.matchId)
+        : null;
+      if (!match && weight) {
+        match = (season.matches || []).find(m =>
+          m.boutId === bout.id && String(m.assignedWeight || "") === String(weight)
+        ) || null;
+      }
+      const ourW = match && match.wrestlerId
+        ? (season.roster || []).find(w => w.id === match.wrestlerId)
+        : (season.roster || []).find(w =>
+            String(w.weightClass) === String(weight) &&
+            (w.level || "Varsity") === "Varsity" &&
+            (w.division || "Boys") === (bout.division === "Girls" ? "Girls" : (bout.division === "Both" ? (w.division || "Boys") : "Boys"))
+          );
+      const oppFromRoster = (bout.opponentRoster || []).find(o => String(o.weightClass) === String(weight));
+      const ourName = (match && (match.wrestlerName || (ourW && ourW.name))) || (ourW && ourW.name) || "";
+      const oppName = (match && (match.opponent || match.opponentName)) || (oppFromRoster && oppFromRoster.name) || "";
+      const events = (match && match.events) ? match.events.slice() : [];
+      const r = typeof classifyMatchResult === "function" ? classifyMatchResult(events) : { ourP: 0, oppP: 0, result: "—", method: "" };
+      const defs = boutSheetBasicStatDefs();
+      const chip = (code, scoredBy) =>
+        `<button type="button" class="chip chip-compact" style="min-width:40px;" onclick="boutSheetAddBasicStat('${code}','${scoredBy}')">${code}</button>`;
+      const chipsRow = (scoredBy) => defs.map(d => chip(d.code, scoredBy)).join("");
+
+      const evRows = events.length
+        ? events.map(e => {
+            const side = e.direction === "offense"
+              ? (e.category && e.category.indexOf("Penalty") >= 0 ? "Opp penalty / our term" : "Our action")
+              : (e.category && e.category.indexOf("Penalty") >= 0 ? "Our penalty pts" : "Opp action");
+            const label = (e.quickCode || e.move || e.category || "Event") +
+              (e.points ? (" +" + e.points) : "") +
+              " · " + (e.direction || "");
+            return `<div class="item-row" style="font-size:11px; gap:8px;">
+              <span style="flex:1;"><strong>${swEsc(e.quickCode || e.move || e.category)}</strong>
+                <span style="color:var(--muted);"> · ${swEsc(e.direction)} · ${swEsc(String(e.points || 0))} pts</span>
+              </span>
+              <button type="button" class="btn btn-red" style="padding:2px 8px; font-size:10px;" onclick="boutSheetRemoveEvent('${swJs(e.id)}')">Remove</button>
+            </div>`;
+          }).join("")
+        : `<p class="muted-note">No scoring events yet. Use the chips below — these feed the Stats page.</p>`;
+
+      return `
+        <div class="modal-overlay" onclick="closeModal()">
+          <div class="modal-box" style="max-width:640px;" onclick="event.stopPropagation()">
+            <div class="card-title" style="margin-bottom:10px;">
+              <span>Bout Sheet Entry${weight ? " · " + swEsc(weight) + " lbs" : ""}</span>
+              <button type="button" class="btn btn-gold" style="padding:6px 12px;" onclick="saveBoutSheetEditFromForm()">Save</button>
+            </div>
+            <p class="muted-note" style="margin-bottom:10px;">Edit names and basic results. Scoring chips write real match events so overall Stats update (add/remove chips to adjust totals).</p>
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div>
+                <label class="fld-label">Home / Our athlete</label>
+                <input id="bse-our-name" class="input" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler" />
+              </div>
+              <div>
+                <label class="fld-label">Opponent athlete</label>
+                <input id="bse-opp-name" class="input" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent" />
+              </div>
+            </div>
+            <div class="stat-box" style="margin-bottom:10px; font-size:12px;">
+              Live score from events:
+              <strong style="color:var(--green);">${swEsc(r.ourP || 0)}</strong> –
+              <strong style="color:var(--red);">${swEsc(r.oppP || 0)}</strong>
+              <span style="color:var(--muted); margin-left:8px;">${swEsc((r.result || "—") + (r.method ? " · " + r.method : ""))}</span>
+            </div>
+            <div class="sec-label">Events on this match</div>
+            <div style="max-height:140px; overflow-y:auto; margin-bottom:10px;">${evRows}</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+              <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="boutSheetClearQuickEvents()">Clear quick events</button>
+            </div>
+            <div class="sec-label" style="color:var(--green);">Our scoring / terminals (T3, R2, E1, NF, Pin, FF, DQ…)</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">${chipsRow("our")}</div>
+            <div class="sec-label" style="color:var(--red);">Opponent scoring / terminals</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px;">${chipsRow("opp")}</div>
+            <p class="muted-note-sm">P1/P2 under Our = penalty points we receive (against opponent). P1/P2 under Opponent = penalties on us. Pin/FF/DQ under Our = we win by that method; under Opponent = we lose by that method.</p>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-gold" onclick="saveBoutSheetEditFromForm()">Save &amp; Close</button>
+              <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="boutSheetEdit=null; closeModal();">Cancel</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
 
     function quickScoreFromMatScorer() {
       if (typeof guardSeasonLocked === "function" && guardSeasonLocked("quick score")) return;
@@ -18672,7 +18887,7 @@ const aiBody = `
     function onBoutOpponentTeamInput(value) {
       boutFormBuffer.opponentTeam = value;
     }
-    function closeModal() { activeModal = null; activeProficiencyDetail = null; activeHelpTopic = null; clockPicker = null; matchTimePrompt = null; assigningAwardIdx = null; viewingMatchId = null; gearIssueWrestlerId = null; render(); }
+    function closeModal() { activeModal = null; activeProficiencyDetail = null; activeHelpTopic = null; clockPicker = null; matchTimePrompt = null; assigningAwardIdx = null; viewingMatchId = null; boutSheetEdit = null; gearIssueWrestlerId = null; render(); }
 
     function renderDiagnosticsModal() {
       return `<div class="modal-backdrop" onclick="if(event.target===this){activeModal=null;render();}"><div class="modal" style="max-width:620px;"><div class="card-title">Diagnostics & Automated Tests <button class="btn" style="float:right;padding:3px 8px;" onclick="activeModal=null;render();">Close</button></div>${window.matScoutDiagnosticsHtml || '<p>No diagnostic results.</p>'}</div></div>`;
@@ -19531,6 +19746,11 @@ const aiBody = `
             </div>
           </div>
         `;
+        return;
+      }
+
+      if (activeModal === "bout-sheet-edit") {
+        root.innerHTML = renderBoutSheetEditModalHtml();
         return;
       }
 
@@ -21318,7 +21538,7 @@ async function callLocalLoraPredict(systemText, frames, statusDiv) {
     }
 
     // Build stamp for coaches comparing downloads
-    const MAT_SCOUT_BUILD = "2026-11-15-record-gear-bout";
+    const MAT_SCOUT_BUILD = "2026-11-15-bout-sheet-edit";
 
     /* HARDENING V2 — non-blocking notifications, collision-safe IDs, and one-step undo. */
     let idFallbackCounter = 0;
@@ -23825,6 +24045,15 @@ async function callLocalLoraPredict(systemText, frames, statusDiv) {
     }
 
     const MAT_SCOUT_CHANGELOG = [
+      {
+        build: "2026-11-15-bout-sheet-edit",
+        items: [
+          "Banner height +25%; Top-Bar vertical padding increased",
+          "Bout Sheet: MatScorer Quick Score before Expanded Bout Sheet; equal button sizing",
+          "Bout Sheet name/stats SW modal: T3, R2, E1, N2–N5, P1, P2, Pin, FF, DQ — events update Stats page",
+          "Record Book by style; sample season excluded; gear issue sort/scroll; calendar current month"
+        ]
+      },
       {
         build: "2026-11-15-record-gear-bout",
         items: [
