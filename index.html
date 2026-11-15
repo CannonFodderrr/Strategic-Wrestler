@@ -551,24 +551,24 @@
           <span id="dual-record-details" class="record-display" style="margin-left:4px; font-family:var(--teamFont);">Boys: 0-0-0 | Girls: 0-0-0</span>
           <span id="scope-ruleset-slot" style="margin-left:4px;"></span>
         </div>
-        <div style="display:flex; flex-direction:column; align-items:center; gap:2px;">
-          <div style="display:flex; gap:6px; align-items:center; justify-content:center;">
-            <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="exportMatSideSync()" title="Export active season roster/events package for MatScorer">Export MatScorer</button>
-            <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="syncLocalFoldersToGoogleDrive()" title="Upload local Strategic Wrestler folders (Backups, Exports, Archives, AI Library, MatScorer) to the matching Google Drive folders">Drive Sync</button>
-            <button type="button" class="btn btn-gold btn-toolbar" onclick="loadSharedSeasonData()" title="Load full backup (Default Save/Upload Location)">Load</button>
-            <button type="button" class="btn btn-green btn-toolbar" onclick="saveSharedSeasonData()" title="Save full backup (Default Save/Upload Location)">Save</button>
-          </div>
-          <div class="sw-io-badge-row" title="G = Google Drive · L = Local hard drive. Click to set Default Save/Upload Location. Glow = connected/ready. Gold ring = active location.">
-            <span id="sw-io-badge-g" class="sw-io-badge sw-status-off" role="button" tabindex="0" onclick="setDownloadTargetFromBadge('drive')">G</span>
-            <span id="sw-io-badge-l" class="sw-io-badge sw-status-off" role="button" tabindex="0" onclick="setDownloadTargetFromBadge('local')">L</span>
-          </div>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+          <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="exportMatSideSync()" title="Export active season roster/events package for MatScorer">Export MatScorer</button>
+          <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="syncLocalFoldersToGoogleDrive()" title="Upload local Strategic Wrestler folders (Backups, Exports, Archives, AI Library, MatScorer) to the matching Google Drive folders">Drive Sync</button>
+          <button type="button" class="btn btn-gold btn-toolbar" onclick="loadSharedSeasonData()" title="Load full backup (Default Save/Upload Location)">Load</button>
+          <button type="button" class="btn btn-green btn-toolbar" onclick="saveSharedSeasonData()" title="Save full backup (Default Save/Upload Location)">Save</button>
         </div>
       </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <span style="color:var(--muted);"><strong>Season:</strong></span>
-        <select id="global-season-select" onchange="switchActiveSeason(this.value)"></select>
-        <span style="margin-left:4px; color:var(--muted);"><strong>Event:</strong></span>
-        <select id="global-bout-select" onchange="switchActiveBout(this.value)"></select>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; min-width:0;">
+          <span style="color:var(--muted);"><strong>Season:</strong></span>
+          <select id="global-season-select" onchange="switchActiveSeason(this.value)"></select>
+          <span style="margin-left:4px; color:var(--muted);"><strong>Event:</strong></span>
+          <select id="global-bout-select" onchange="switchActiveBout(this.value)"></select>
+        </div>
+        <div class="sw-io-badge-row" style="margin-top:0; padding-top:0; width:auto; justify-content:flex-end;" title="G = Google Drive · L = Local hard drive. Click to set Default Save/Upload Location. Glow = connected/ready. Gold ring = active location.">
+          <span id="sw-io-badge-g" class="sw-io-badge sw-status-off" role="button" tabindex="0" onclick="setDownloadTargetFromBadge('drive')">G</span>
+          <span id="sw-io-badge-l" class="sw-io-badge sw-status-off" role="button" tabindex="0" onclick="setDownloadTargetFromBadge('local')">L</span>
+        </div>
       </div>
     </div>
 
@@ -2286,11 +2286,35 @@
     let hallOfFameStyleFilter = "all"; // 'all' | Folkstyle | Freestyle | Greco
     let recordBookScope = "season"; // 'season' | 'career'  (season = best single-season marks all-time)
     let recordBookDivision = "All"; // 'All' | 'Boys' | 'Girls'
+    let recordBookStyle = "Folkstyle"; // Folkstyle | Freestyle | Greco — separate books per style
     let recordBookIncludeExh = false; // when true, Exh matches count in Record Book
     let recordBookExpanded = {}; // sectionKey -> true when showing top 10
-    /** Persistent record book (survives season switches; included in Save). Varsity only. */
-    let recordBook = { singleSeason: {}, career: {}, updatedAt: null };
+    /** Persistent record book (survives season switches; included in Save). Varsity only. Separate by style. */
+    let recordBook = { byStyle: {}, updatedAt: null };
     const RECORD_BOOK_KEY = "sw-record-book-v1";
+    function normalizeRecordBookStyle(style) {
+      const raw = String(style || "Folkstyle").trim();
+      if (/free/i.test(raw)) return "Freestyle";
+      if (/greco/i.test(raw)) return "Greco";
+      return "Folkstyle";
+    }
+    function ensureRecordBookStyleBucket(style) {
+      const st = normalizeRecordBookStyle(style);
+      if (!recordBook || typeof recordBook !== "object") recordBook = { byStyle: {}, updatedAt: null };
+      if (!recordBook.byStyle || typeof recordBook.byStyle !== "object") recordBook.byStyle = {};
+      if (!recordBook.byStyle[st]) recordBook.byStyle[st] = { singleSeason: {}, career: {} };
+      if (!recordBook.byStyle[st].singleSeason) recordBook.byStyle[st].singleSeason = {};
+      if (!recordBook.byStyle[st].career) recordBook.byStyle[st].career = {};
+      return recordBook.byStyle[st];
+    }
+    function isSampleSeasonForRecordBook(season) {
+      if (!season) return true;
+      if (typeof SAMPLE_SEASON_ID !== "undefined" && season.id === SAMPLE_SEASON_ID) return true;
+      if (season.isSample === true) return true;
+      const n = String(season.name || "").toLowerCase();
+      if (n.includes("sample")) return true;
+      return false;
+    }
     let presenceLastActivityAt = Date.now();
     let presenceWasViewOnly = false;
     let autoSaveTimer = null;
@@ -4440,7 +4464,8 @@
       el.style.display = "flex";
       if (!presenceOthers.length && presenceIAmEditor) {
         el.className = "sw-presence-bar";
-        el.innerHTML = '<span class="sw-presence-dot"></span><span>Only you active on this license · editing unlocked</span>';
+        el.style.display = "none";
+        el.innerHTML = "";
         return;
       }
       const names = presenceOthers.map(o => {
@@ -4448,6 +4473,7 @@
         return n.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       }).join(", ");
       if (typeof isPresenceViewOnly === "function" && isPresenceViewOnly()) {
+        el.style.display = "";
         el.className = "sw-presence-bar sw-presence-others";
         el.innerHTML =
           '<span class="sw-presence-dot"></span>' +
@@ -4455,7 +4481,8 @@
           " is editing. Scout &amp; Admin locked. Print and review pages are available.</span>";
         return;
       }
-      el.className = "sw-presence-bar sw-presence-others";
+      el.style.display = "";
+        el.className = "sw-presence-bar sw-presence-others";
       el.innerHTML =
         '<span class="sw-presence-dot"></span>' +
         "<span><strong>You are editing.</strong> Also viewing: " + (names || "—") + "</span>";
@@ -10775,6 +10802,50 @@ function pauseVideoAndGetTime() {
 
     let gearIssueWrestlerId = null;
 
+    
+    const GEAR_TYPE_ORDER = [
+      "singlet", "singlets",
+      "head gear", "headgear", "head-gear", "head gear",
+      "knee pads", "kneepads", "knee pad", "knee-pads",
+      "shoes", "shoe", "wrestling shoes",
+      "warm ups", "warmups", "warm-ups",
+      "bag", "bags", "gear bag",
+      "other"
+    ];
+    function gearTypeSortKey(type) {
+      const t = String(type || "").trim().toLowerCase();
+      const aliases = {
+        "head gear": "headgear", "head-gear": "headgear",
+        "knee pad": "kneepads", "knee pads": "kneepads", "knee-pads": "kneepads",
+        "wrestling shoes": "shoes", "shoe": "shoes",
+        "warm up": "warmups", "warm-ups": "warmups", "warm ups": "warmups",
+        "singlets": "singlet"
+      };
+      const norm = aliases[t] || t;
+      const order = ["singlet", "headgear", "kneepads", "shoes", "warmups", "bag", "other"];
+      let idx = order.indexOf(norm);
+      if (idx < 0) {
+        // fuzzy
+        if (/singlet/.test(norm)) idx = 0;
+        else if (/head/.test(norm)) idx = 1;
+        else if (/knee/.test(norm)) idx = 2;
+        else if (/shoe/.test(norm)) idx = 3;
+        else if (/warm/.test(norm)) idx = 4;
+        else if (/bag/.test(norm)) idx = 5;
+        else idx = 50;
+      }
+      return idx;
+    }
+    function sortGearInventoryList(list) {
+      return (list || []).slice().sort((a, b) => {
+        const ka = gearTypeSortKey(a.type), kb = gearTypeSortKey(b.type);
+        if (ka !== kb) return ka - kb;
+        const sa = String(a.size || ""), sb = String(b.size || "");
+        if (sa !== sb) return sa.localeCompare(sb, undefined, { numeric: true });
+        return String(a.type || "").localeCompare(String(b.type || ""));
+      });
+    }
+
     function countGearIssued(type, size) {
       const t = String(type || "").toLowerCase();
       const s = String(size || "").toLowerCase();
@@ -10915,7 +10986,13 @@ function pauseVideoAndGetTime() {
           "Issued " + stock.type + (stock.size ? " " + stock.size : "") + (marking ? " #" + marking : ""));
       } catch (e) {}
       persist();
+      const listEl = document.getElementById("gear-issue-inventory-list");
+      const savedScroll = listEl ? listEl.scrollTop : 0;
       renderModal();
+      try {
+        const restored = document.getElementById("gear-issue-inventory-list");
+        if (restored) restored.scrollTop = savedScroll;
+      } catch (e) {}
     }
 
     function returnGearItem(wrestlerId, index) {
@@ -10936,10 +11013,10 @@ function pauseVideoAndGetTime() {
       const season = getActiveSeason();
       const esc = (s) => String(s == null ? "" : s)
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const rows = (gearInventory || []).map(g => {
+      const rows = sortGearInventoryList(gearInventory || []).map(g => {
         const issued = countGearIssued(g.type, g.size);
         return { ...g, issued, available: Math.max(0, (Number(g.quantity)||0) - issued) };
-      });
+      }).filter(r => (Number(r.quantity) || 0) > 0);
       const totalQty = rows.reduce((a, r) => a + (Number(r.quantity) || 0), 0);
       const totalIssued = rows.reduce((a, r) => a + r.issued, 0);
 
@@ -12159,8 +12236,8 @@ async function testClipServerConnection() {
           return `
             <tr>
               <td><strong>${swEsc(weight)}</strong></td>
-              <td>${ourW ? `${swEsc(ourW.name)}` : 'FORFEIT'}</td>
-              <td>${oppW ? `${swEsc(oppW.name)}` : 'FORFEIT'}</td>
+              <td style="cursor:pointer;" title="Click to edit name" onclick="openBoutSheetNameEditor('','${swJs(weight)}','our')">${ourW ? `${swEsc(ourW.name)}` : 'FORFEIT'}</td>
+              <td style="cursor:pointer;" title="Click to edit name" onclick="openBoutSheetNameEditor('','${swJs(weight)}','opp')">${oppW ? `${swEsc(oppW.name)}` : 'FORFEIT'}</td>
               <td>Varsity</td>
               <td style="font-weight:700; color:${autoResult.includes('WIN') ? 'var(--green)' : autoResult.includes('LOSS') ? 'var(--red)' : 'var(--muted)'};">${swEsc(autoResult)}</td>
               <td style="font-family:monospace; color:var(--green); font-weight:700;">${autoResult === "—" ? "—" : swEsc(autoOur)}</td>
@@ -12209,8 +12286,8 @@ async function testClipServerConnection() {
           return `
             <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
               <td><strong>${swEsc(m.assignedWeight)}</strong> ${m.isBumped ? '<span style="color:var(--gold); font-size:9px;">[↑ Bumped]</span>' : ''}</td>
-              <td>${m.ourW ? `${swEsc(m.ourW.name)}` : 'FORFEIT'}</td>
-              <td>${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
+              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${m.ourW ? `${swEsc(m.ourW.name)}` : (m.wrestlerName ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
+              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
               <td>Varsity</td>
               <td style="font-weight:700; color:${resultStr.includes('WIN') ? 'var(--green)' : 'var(--red)'};" onclick="event.stopPropagation();">${resultStr}</td>
               <td style="font-family:monospace; color:var(--green); font-weight:700;">${swEsc(teamPtsOur || '—')}</td>
@@ -12255,8 +12332,8 @@ async function testClipServerConnection() {
         return `
           <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
             <td><strong>${swEsc(m.assignedWeight)}</strong></td>
-            <td>${m.ourW ? swEsc(m.ourW.name) : 'FORFEIT'}</td>
-            <td>${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
+            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${m.ourW ? swEsc(m.ourW.name) : (m.wrestlerName ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
+            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
             <td>${swEsc(m.level)}</td>
             <td style="font-weight:700; color:${resultStr.includes('WIN') ? 'var(--green)' : 'var(--red)'};" onclick="event.stopPropagation();">${resultStr}</td>
             <td style="color:var(--muted); font-size:10px;">(0 Exh)</td>
@@ -12269,11 +12346,12 @@ async function testClipServerConnection() {
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--panelLine); padding-bottom:10px; margin-bottom:12px;">
             <div>
-              <div style="font-size:14px; font-weight:800; color:var(--gold); text-transform:uppercase;">Official Dual Bout Sheet</div>
+              <div style="font-size:14px; font-weight:800; color:var(--gold); text-transform:uppercase;">Official Bout Sheet</div>
               <div style="font-size:11px; color:var(--muted);">${swEsc(season.name)} · ${activeBout ? `${swEsc(activeBout.date)} [${swEsc(activeBout.type)}] vs ${swEsc(activeBout.opponentTeam)} (${swEsc(activeBout.division)})` : 'All Season Events'}</div>
             </div>
             <div style="display:flex; gap:8px; align-items:center;">
               <button class="btn btn-gold" onclick="openExpandedBoutSheet()">View Expanded Bout Sheet</button>
+              <button class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="quickScoreFromMatScorer()" title="Import MatScorer JSON results into this event">Quick Score / Stat</button>
               ${activeBout && store.activeBoutId && store.activeBoutId !== "all" ? (
                 isSeasonLocked()
                   ? (activeBout.finalized
@@ -12329,6 +12407,210 @@ async function testClipServerConnection() {
           </table>
         </div>
       `;
+    }
+
+    
+    function openBoutSheetNameEditor(matchId, weight, side) {
+      // side: 'our' | 'opp' ; matchId may be empty for unscored weights
+      if (typeof guardSeasonLocked === "function" && guardSeasonLocked("editing bout sheet names")) return;
+      const season = getActiveSeason();
+      if (!season) return;
+      const activeBout = typeof getActiveBout === "function" ? getActiveBout() : null;
+      if (!activeBout || !store.activeBoutId || store.activeBoutId === "all") {
+        return toast("Select a specific event before editing names.", "info", 4000);
+      }
+      let match = matchId ? (season.matches || []).find(m => m.id === matchId) : null;
+      if (side === "our") {
+        const current = match
+          ? ((season.roster || []).find(w => w.id === match.wrestlerId) || {}).name || match.wrestlerName || ""
+          : ((season.roster || []).find(w => String(w.weightClass) === String(weight) && (w.level || "Varsity") === "Varsity") || {}).name || "";
+        const next = prompt("Home / our athlete name for " + weight + " lbs:", current || "");
+        if (next == null) return;
+        const name = String(next).trim();
+        if (!name) return toast("Name cannot be empty.", "error");
+        // Prefer matching existing roster by name
+        let wrestler = (season.roster || []).find(w => String(w.name || "").trim().toLowerCase() === name.toLowerCase());
+        if (!wrestler) {
+          // create lightweight roster entry so bout sheet can show the name
+          wrestler = {
+            id: makeId("w"),
+            name,
+            weightClass: String(weight || ""),
+            level: "Varsity",
+            division: activeBout.division === "Girls" ? "Girls" : "Boys"
+          };
+          season.roster.push(wrestler);
+        } else if (weight) {
+          wrestler.weightClass = String(weight);
+        }
+        if (!match) {
+          match = {
+            id: makeId("m"),
+            boutId: activeBout.id,
+            wrestlerId: wrestler.id,
+            wrestlerName: wrestler.name,
+            opponent: "",
+            opponentName: "",
+            assignedWeight: String(weight || ""),
+            level: "Varsity",
+            date: activeBout.date || "",
+            events: []
+          };
+          if (!Array.isArray(season.matches)) season.matches = [];
+          season.matches.push(match);
+        } else {
+          match.wrestlerId = wrestler.id;
+          match.wrestlerName = wrestler.name;
+          match.assignedWeight = String(weight || match.assignedWeight || "");
+        }
+        persist();
+        render();
+        toast("Updated home athlete name.", "success", 2500);
+        return;
+      }
+      // opponent
+      const currentOpp = match
+        ? (match.opponent || match.opponentName || "")
+        : (activeBout.opponentRoster || []).find(o => String(o.weightClass) === String(weight))
+          ? ((activeBout.opponentRoster || []).find(o => String(o.weightClass) === String(weight)).name || "")
+          : "";
+      const next = prompt("Opponent athlete name for " + weight + " lbs:", currentOpp || "");
+      if (next == null) return;
+      const name = String(next).trim();
+      if (!name) return toast("Name cannot be empty.", "error");
+      if (!Array.isArray(activeBout.opponentRoster)) activeBout.opponentRoster = [];
+      let oppEntry = activeBout.opponentRoster.find(o => String(o.weightClass) === String(weight));
+      if (!oppEntry) {
+        oppEntry = { name, weightClass: String(weight || "") };
+        activeBout.opponentRoster.push(oppEntry);
+      } else {
+        oppEntry.name = name;
+      }
+      if (!match) {
+        match = {
+          id: makeId("m"),
+          boutId: activeBout.id,
+          wrestlerId: null,
+          wrestlerName: "",
+          opponent: name,
+          opponentName: name,
+          assignedWeight: String(weight || ""),
+          level: "Varsity",
+          date: activeBout.date || "",
+          events: []
+        };
+        if (!Array.isArray(season.matches)) season.matches = [];
+        season.matches.push(match);
+      } else {
+        match.opponent = name;
+        match.opponentName = name;
+        match.assignedWeight = String(weight || match.assignedWeight || "");
+      }
+      persist();
+      render();
+      toast("Updated opponent name.", "success", 2500);
+    }
+
+    function quickScoreFromMatScorer() {
+      if (typeof guardSeasonLocked === "function" && guardSeasonLocked("quick score")) return;
+      const activeBout = typeof getActiveBout === "function" ? getActiveBout() : null;
+      if (!activeBout || !store.activeBoutId || store.activeBoutId === "all") {
+        return toast("Select a specific event (dual or tournament) before Quick Score.", "info", 5000);
+      }
+      const ok = confirm(
+        "Quick Score / Stat will import MatScorer match package JSON for this event and fill bout-sheet names, results, and general scores/stats that MatScorer provides.\\n\\n" +
+        "This is a summary import only. For detailed move-by-move stats, use Scout manual scoring (or import a full MatScorer package into Scout).\\n\\n" +
+        "Continue?"
+      );
+      if (!ok) return;
+      if (typeof importJsonFromDriveOrFile === "function") {
+        importJsonFromDriveOrFile("matside", "MatScorer match package (Quick Score)", function (data) {
+          try {
+            applyQuickScoreMatScorerPackage(data);
+          } catch (e) {
+            toast("Quick Score failed: " + (e.message || e), "error", 10000);
+          }
+        });
+        return;
+      }
+      toast("Import helper unavailable.", "error");
+    }
+
+    function applyQuickScoreMatScorerPackage(data) {
+      if (!data || typeof data !== "object") throw new Error("Invalid package.");
+      if (data.type === "mat-side-sync" || data.type === "mat-scorer-sync") {
+        throw new Error("That file is a roster/event sync export, not a scored match package.");
+      }
+      // Support single package or array of packages / matches[]
+      const packages = Array.isArray(data.matches)
+        ? data.matches.map(m => Object.assign({}, data, { match: m, matches: undefined }))
+        : Array.isArray(data.packages)
+          ? data.packages
+          : [data];
+      let applied = 0;
+      packages.forEach(pkg => {
+        try {
+          if (typeof importMatSidePackage === "function") {
+            importMatSidePackage(pkg);
+            applied++;
+          }
+        } catch (e) {
+          console.warn("quick score package", e);
+        }
+      });
+      if (!applied) {
+        // Fallback: lightweight result-only mapping
+        const season = getActiveSeason();
+        const bout = getActiveBout();
+        const matchMeta = data.match || {};
+        const ourName = matchMeta.wrestlerName || data.wrestlerName || "";
+        const oppName = matchMeta.opponent || matchMeta.opponentName || data.opponent || "";
+        const weight = matchMeta.weightClass || matchMeta.assignedWeight || data.weightClass || "";
+        const ourScore = matchMeta.ourScore != null ? matchMeta.ourScore : data.ourScore;
+        const oppScore = matchMeta.oppScore != null ? matchMeta.oppScore : data.oppScore;
+        const result = matchMeta.result || data.result || "";
+        if (!ourName && !oppName) throw new Error("No match data found in package.");
+        let match = (season.matches || []).find(m =>
+          m.boutId === bout.id &&
+          String(m.assignedWeight || "") === String(weight) &&
+          (!ourName || String(m.wrestlerName || "").toLowerCase() === String(ourName).toLowerCase())
+        );
+        if (!match) {
+          match = {
+            id: makeId("m"),
+            boutId: bout.id,
+            wrestlerName: ourName,
+            opponent: oppName,
+            opponentName: oppName,
+            assignedWeight: String(weight || ""),
+            level: matchMeta.level || "Varsity",
+            date: bout.date || "",
+            events: [],
+            quickScore: true,
+            quickResult: result,
+            quickOurScore: ourScore,
+            quickOppScore: oppScore
+          };
+          if (!Array.isArray(season.matches)) season.matches = [];
+          season.matches.push(match);
+        } else {
+          match.opponent = oppName || match.opponent;
+          match.opponentName = oppName || match.opponentName;
+          match.wrestlerName = ourName || match.wrestlerName;
+          match.quickScore = true;
+          match.quickResult = result;
+          match.quickOurScore = ourScore;
+          match.quickOppScore = oppScore;
+        }
+        if (ourName) {
+          const w = (season.roster || []).find(r => String(r.name || "").toLowerCase() === String(ourName).toLowerCase());
+          if (w) match.wrestlerId = w.id;
+        }
+        applied = 1;
+        persist();
+      }
+      render();
+      toast("Quick Score applied (" + applied + " package" + (applied === 1 ? "" : "s") + "). Use Scout for detailed stats.", "success", 6000);
     }
 
     function finalizeDualMeet(ourPts, oppPts) {
@@ -14335,6 +14617,11 @@ function computeRawStatsBundle(wrestlerId) {
                 ${helpIcon('stats_recordbook')}
                 <button class="btn" style="padding:4px 10px; font-size:10px; font-weight:800; background:${recordBookScope === 'season' ? 'var(--gold)' : 'var(--mat)'}; color:${recordBookScope === 'season' ? 'var(--mat)' : 'var(--chalk)'}; border:1px solid var(--panelLine);" onclick="recordBookScope = 'season'; render();">Single Season</button>
                 <button class="btn" style="padding:4px 10px; font-size:10px; font-weight:800; background:${recordBookScope === 'career' ? 'var(--gold)' : 'var(--mat)'}; color:${recordBookScope === 'career' ? 'var(--mat)' : 'var(--chalk)'}; border:1px solid var(--panelLine);" onclick="recordBookScope = 'career'; render();">Career</button>
+                <select class="select" style="margin-bottom:0; width:auto; font-size:11px;" onchange="recordBookStyle = this.value; render();" title="Record Book is separate for each wrestling style">
+                  <option value="Folkstyle" ${recordBookStyle === 'Folkstyle' ? 'selected' : ''}>Folkstyle</option>
+                  <option value="Freestyle" ${recordBookStyle === 'Freestyle' ? 'selected' : ''}>Freestyle</option>
+                  <option value="Greco" ${recordBookStyle === 'Greco' ? 'selected' : ''}>Greco-Roman</option>
+                </select>
                 <select class="select" style="margin-bottom:0; width:auto; font-size:11px;" onchange="recordBookDivision = this.value; render();">
                   <option value="All" ${recordBookDivision === 'All' ? 'selected' : ''}>All</option>
                   <option value="Boys" ${recordBookDivision === 'Boys' ? 'selected' : ''}>${swEsc(typeof divisionDisplayName === 'function' ? divisionDisplayName('Boys') : 'Boys')}</option>
@@ -14743,11 +15030,19 @@ function computeRawStatsBundle(wrestlerId) {
         if (!raw) return;
         const data = JSON.parse(raw);
         if (data && typeof data === "object") {
-          recordBook = {
-            singleSeason: data.singleSeason || {},
-            career: data.career || {},
-            updatedAt: data.updatedAt || null
-          };
+          if (data.byStyle && typeof data.byStyle === "object") {
+            recordBook = { byStyle: data.byStyle, updatedAt: data.updatedAt || null };
+          } else {
+            recordBook = {
+              byStyle: {
+                Folkstyle: {
+                  singleSeason: data.singleSeason || {},
+                  career: data.career || {}
+                }
+              },
+              updatedAt: data.updatedAt || null
+            };
+          }
         }
       } catch (e) { console.warn("loadRecordBook", e); }
     }
@@ -14858,13 +15153,20 @@ function computeRawStatsBundle(wrestlerId) {
      * Career = career Varsity totals across seasons.
      */
     function refreshRecordBookFromAllSeasons() {
-      if (!recordBook || typeof recordBook !== "object") recordBook = { singleSeason: {}, career: {}, updatedAt: null };
+      if (!recordBook || typeof recordBook !== "object") recordBook = { byStyle: {}, updatedAt: null };
+      if (!recordBook.byStyle) recordBook.byStyle = {};
       const seasons = ((store && store.seasons) || []).slice();
-      const single = {};
-      const careerMap = {}; // nameKey|div -> agg
+      const styleWork = {}; // style -> { single, careerMap }
 
       seasons.forEach(season => {
         if (!season) return;
+        if (typeof isSampleSeasonForRecordBook === "function" && isSampleSeasonForRecordBook(season)) return;
+        const style = normalizeRecordBookStyle(
+          (typeof getSeasonStyle === "function") ? getSeasonStyle(season) : (season.style || "Folkstyle")
+        );
+        if (!styleWork[style]) styleWork[style] = { single: {}, careerMap: {} };
+        const single = styleWork[style].single;
+        const careerMap = styleWork[style].careerMap;
         const yearLabel = recordBookSeasonLabel(season);
         (season.roster || []).forEach(w => {
           if (!isVarsityWrestler(w)) return;
@@ -14916,56 +15218,69 @@ function computeRawStatsBundle(wrestlerId) {
         });
       });
 
-      // Career lists
-      const career = {};
-      Object.keys(careerMap).forEach(ck => {
-        const a = careerMap[ck];
-        a.years.sort();
-        a.yearStr = a.years.length <= 2 ? a.years.join(", ") : (a.years[0] + "–" + a.years[a.years.length - 1]);
-        a.decided = a.wins + a.losses;
-        a.recordStr = a.ties > 0 ? (a.wins + "-" + a.losses + "-" + a.ties) : (a.wins + "-" + a.losses);
-        a.value = a.wins;
-        const div = a.division;
-        const wc = String(a.weightClass || "—");
-        if (a.decided > 0 || a.wins > 0) {
-          const wk = "wt|" + div + "|" + wc;
-          career[wk] = mergeRecordList(career[wk], Object.assign({}, a), recordBookCompareWl, 10);
-        }
-        [["td", a.td], ["nf", a.nf], ["rev", a.rev], ["esc", a.esc], ["pins", a.pins], ["tech", a.tech]].forEach(([k, val]) => {
-          if (!val) return;
-          const sk = "stat|" + div + "|" + k;
-          career[sk] = mergeRecordList(career[sk], Object.assign({}, a, { value: val }), recordBookCompareVal, 10);
-        });
-      });
-
-      // Preserve any prior entries not in current seasons (carry forward after season delete)
-      function unionLists(prevMap, nextMap, compareFn) {
-        const out = Object.assign({}, nextMap);
-        Object.keys(prevMap || {}).forEach(k => {
-          const prev = prevMap[k] || [];
-          prev.forEach(entry => {
-            out[k] = mergeRecordList(out[k], entry, compareFn, 10);
+      // Career lists + merge per wrestling style
+      Object.keys(styleWork).forEach(style => {
+        const single = styleWork[style].single;
+        const careerMap = styleWork[style].careerMap;
+        const career = {};
+        Object.keys(careerMap).forEach(ck => {
+          const a = careerMap[ck];
+          a.years.sort();
+          a.yearStr = a.years.length <= 2 ? a.years.join(", ") : (a.years[0] + "–" + a.years[a.years.length - 1]);
+          a.decided = a.wins + a.losses;
+          a.recordStr = a.ties > 0 ? (a.wins + "-" + a.losses + "-" + a.ties) : (a.wins + "-" + a.losses);
+          a.value = a.wins;
+          const div = a.division;
+          const wc = String(a.weightClass || "—");
+          if (a.decided > 0 || a.wins > 0) {
+            const wk = "wt|" + div + "|" + wc;
+            career[wk] = mergeRecordList(career[wk], Object.assign({}, a), recordBookCompareWl, 10);
+          }
+          [["td", a.td], ["nf", a.nf], ["rev", a.rev], ["esc", a.esc], ["pins", a.pins], ["tech", a.tech]].forEach(([k, val]) => {
+            if (!val) return;
+            const sk = "stat|" + div + "|" + k;
+            career[sk] = mergeRecordList(career[sk], Object.assign({}, a, { value: val }), recordBookCompareVal, 10);
           });
         });
-        return out;
-      }
-      recordBook.singleSeason = unionLists(recordBook.singleSeason, single, function (a, b) {
-        return (a.recordStr != null && b.recordStr != null && (a.wins != null)) ? recordBookCompareWl(a, b) : recordBookCompareVal(a, b);
-      });
-      // Re-sort each single list properly
-      Object.keys(recordBook.singleSeason).forEach(k => {
-        const list = recordBook.singleSeason[k] || [];
-        const cmp = k.indexOf("|wt|") >= 0 || k.indexOf("wt|") === 0 ? recordBookCompareWl : recordBookCompareVal;
-        // keys are wt|div|wc or stat|div|k
-        const isWt = k.indexOf("wt|") === 0;
-        list.sort(isWt ? recordBookCompareWl : recordBookCompareVal);
-        recordBook.singleSeason[k] = list.slice(0, 10);
-      });
-      recordBook.career = career;
-      Object.keys(recordBook.career).forEach(k => {
-        const isWt = k.indexOf("wt|") === 0;
-        (recordBook.career[k] || []).sort(isWt ? recordBookCompareWl : recordBookCompareVal);
-        recordBook.career[k] = (recordBook.career[k] || []).slice(0, 10);
+
+        function unionLists(prevMap, nextMap, compareFn) {
+          const out = Object.assign({}, nextMap);
+          Object.keys(prevMap || {}).forEach(k => {
+            const prev = prevMap[k] || [];
+            prev.forEach(entry => {
+              out[k] = mergeRecordList(out[k], entry, compareFn, 10);
+            });
+          });
+          return out;
+        }
+        const bucket = ensureRecordBookStyleBucket(style);
+        // Drop sample-season entries that may linger from prior builds
+        function scrubSampleEntries(map) {
+          Object.keys(map || {}).forEach(k => {
+            map[k] = (map[k] || []).filter(e => {
+              const y = String(e.yearStr || e.year || "").toLowerCase();
+              return y.indexOf("sample") < 0;
+            });
+          });
+        }
+        scrubSampleEntries(bucket.singleSeason);
+        scrubSampleEntries(bucket.career);
+        bucket.singleSeason = unionLists(bucket.singleSeason, single, function (a, b) {
+          return (a.recordStr != null && b.recordStr != null && (a.wins != null)) ? recordBookCompareWl(a, b) : recordBookCompareVal(a, b);
+        });
+        Object.keys(bucket.singleSeason).forEach(k => {
+          const list = bucket.singleSeason[k] || [];
+          const isWt = k.indexOf("wt|") === 0;
+          list.sort(isWt ? recordBookCompareWl : recordBookCompareVal);
+          bucket.singleSeason[k] = list.slice(0, 10);
+        });
+        // Career rebuilt fully from non-sample seasons for this style
+        bucket.career = career;
+        Object.keys(bucket.career).forEach(k => {
+          const isWt = k.indexOf("wt|") === 0;
+          (bucket.career[k] || []).sort(isWt ? recordBookCompareWl : recordBookCompareVal);
+          bucket.career[k] = (bucket.career[k] || []).slice(0, 10);
+        });
       });
       persistRecordBook();
     }
@@ -14974,7 +15289,9 @@ function computeRawStatsBundle(wrestlerId) {
     function buildRecordBookData(scope) {
       try { refreshRecordBookFromAllSeasons(); } catch (e) { console.warn(e); }
       const isCareer = scope === "career";
-      const map = isCareer ? (recordBook.career || {}) : (recordBook.singleSeason || {});
+      const style = normalizeRecordBookStyle(recordBookStyle || "Folkstyle");
+      const bucket = ensureRecordBookStyleBucket(style);
+      const map = isCareer ? (bucket.career || {}) : (bucket.singleSeason || {});
       const div = recordBookDivision || "All";
 
       // Weight classes present
@@ -16083,8 +16400,16 @@ function computeRawStatsBundle(wrestlerId) {
           injuryRelated: !!(w && w.injured)
         };
       }
+      const listEl = document.getElementById("att-row-list");
+      const savedScroll = listEl ? listEl.scrollTop : 0;
       persist();
       render();
+      try {
+        requestAnimationFrame(() => {
+          const restored = document.getElementById("att-row-list");
+          if (restored) restored.scrollTop = savedScroll;
+        });
+      } catch (e) {}
     }
 
     /** Calendar attendance list: typing in the "Jump to last name" box scrolls/highlights the first match. */
@@ -16721,13 +17046,18 @@ function computeRawStatsBundle(wrestlerId) {
     function renderCalendar(target) {
       const season = getActiveSeason();
       ensureSeasonCalendar(season);
-      if (!calendarActiveMonth) {
-        calendarActiveMonth = season.calendarMonths[0] || null;
-      }
-      if (!calendarActiveMonth && season.calendarMonths.length === 0) {
+      {
         const now = new Date();
-        const ym = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
-        // don't auto-add — prompt user
+        const currentYm = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+        ensureSeasonCalendar(season);
+        if (!(season.calendarMonths || []).includes(currentYm)) {
+          season.calendarMonths.push(currentYm);
+          season.calendarMonths.sort();
+          try { persist(); } catch (e) {}
+        }
+        if (!calendarActiveMonth || !String(calendarActiveMonth).match(/^\d{4}-\d{2}$/)) {
+          calendarActiveMonth = currentYm;
+        }
       }
 
       const months = season.calendarMonths || [];
@@ -17155,7 +17485,7 @@ const teamOpsBody = `
           <div class="gear-scroll">
             ${(gearInventory || []).length === 0
               ? '<p style="font-size:11px; color:var(--muted);">No gear in inventory yet.</p>'
-              : (gearInventory || []).map((g, idx) => {
+              : sortGearInventoryList(gearInventory || []).map((g, idx) => {
                   const issued = countGearIssued(g.type, g.size);
                   const avail = Math.max(0, (Number(g.quantity) || 0) - issued);
                   return `<div class="item-row" style="font-size:11px;">
@@ -19149,13 +19479,16 @@ const aiBody = `
         const w = season.roster.find(r => r.id === gearIssueWrestlerId);
         if (!w) { closeModal(); return; }
         if (!Array.isArray(w.issuedGear)) w.issuedGear = [];
-        const stock = gearInventory || [];
+        const stock = sortGearInventoryList(gearInventory || []);
         root.innerHTML = `
           <div class="modal-overlay">
             <div class="modal-box" onclick="event.stopPropagation()">
-              <div style="margin-bottom:12px; padding:10px 12px; background:var(--goldDim); border:1px solid var(--gold); border-radius:8px;">
-                <div class="sec-label" style="margin-bottom:2px;">Gear Issue</div>
-                <div style="font-size:18px; font-weight:800; color:var(--chalk); letter-spacing:0.3px;">${swEsc(w.name)}</div>
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:12px;">
+                <div style="flex:1; padding:10px 12px; background:var(--goldDim); border:1px solid var(--gold); border-radius:8px;">
+                  <div class="sec-label" style="margin-bottom:2px;">Gear Issue</div>
+                  <div style="font-size:18px; font-weight:800; color:var(--chalk); letter-spacing:0.3px;">${swEsc(w.name)}</div>
+                </div>
+                <button class="btn btn-gold" style="flex-shrink:0; margin-top:4px;" onclick="closeModal()">Done</button>
               </div>
               <div class="sec-label">CURRENTLY ISSUED</div>
               ${(w.issuedGear || []).length === 0
@@ -19166,6 +19499,7 @@ const aiBody = `
                     <button class="btn btn-red" style="padding:2px 8px; font-size:10px;" onclick="returnGearItem('${swJs(w.id)}', ${idx})">Turn In</button>
                   </div>`).join('')}
               <div class="sec-label" style="margin:12px 0 6px 0;">ISSUE FROM INVENTORY</div>
+              <div id="gear-issue-inventory-list" class="gear-scroll" style="max-height:280px;">
               ${stock.length === 0
                 ? '<p style="font-size:12px; color:var(--muted);">No gear in inventory. Add items under Admin → Team Ops → Gear Inventory.</p>'
                 : stock.map(g => {
@@ -19193,8 +19527,6 @@ const aiBody = `
                       </div>
                       ${g.markingRange && freeHint ? `<div style="font-size:10px; color:var(--muted); margin:-2px 0 6px 4px;">Available markings: ${swEsc(freeHint)}</div>` : ''}`;
                   }).join('')}
-              <div style="margin-top:12px; text-align:right;">
-                <button class="btn btn-gold" onclick="closeModal()">Done</button>
               </div>
             </div>
           </div>
@@ -20986,7 +21318,7 @@ async function callLocalLoraPredict(systemText, frames, statusDiv) {
     }
 
     // Build stamp for coaches comparing downloads
-    const MAT_SCOUT_BUILD = "2026-10-31-login-gate";
+    const MAT_SCOUT_BUILD = "2026-11-15-record-gear-bout";
 
     /* HARDENING V2 — non-blocking notifications, collision-safe IDs, and one-step undo. */
     let idFallbackCounter = 0;
@@ -23494,6 +23826,18 @@ async function callLocalLoraPredict(systemText, frames, statusDiv) {
 
     const MAT_SCOUT_CHANGELOG = [
       {
+        build: "2026-11-15-record-gear-bout",
+        items: [
+          "Record Book: separate Folkstyle / Freestyle / Greco books; sample-season athletes excluded",
+          "Gear Issue: sorted inventory (singlet → headgear → knee pads → shoes…), Done at top, scroll preserved on Issue/Turn In",
+          "Inventory print: same equipment order; omit empty equipment types",
+          "Calendar: opens on current month; attendance list keeps scroll position when marking",
+          "Bout Sheet: renamed Official Bout Sheet; click names to edit; Quick Score/Stat from MatScorer JSON",
+          "Top bar: Save/Load/Drive Sync/Export aligned with dual records; G/L badges with Season/Event row",
+          "Removed solitary presence banner text when only you are active on the license"
+        ]
+      },
+      {
         build: "2026-10-31-login-gate",
         items: [
           "Login screen: Coaches (PIN + Google Drive) and Wrestlers (Google Drive) entry paths",
@@ -23521,22 +23865,6 @@ async function callLocalLoraPredict(systemText, frames, statusDiv) {
         items: [
           "Create Highlight Reel uses Gemini + popup prompts for edit plan",
           "Event dropdown shows schedule duals/tournaments with date · name · type · division"
-        ]
-      },
-      {
-        build: "2026-10-25-role-share-highlights-v2",
-        items: [
-          "Role from Google email lists (no coach/wrestler startup popup)",
-          "Drive share: fixed permissions API; Shared with me guidance",
-          "Highlights: Selected Clips, Clear Clips, MatScorer-style names, wrestler subfolders"
-        ]
-      },
-      {
-        build: "2026-10-25-highlights-root-share-fix",
-        items: [
-          "Highlight Clips/Reels under Strategic Wrestler root (not Backups)",
-          "Highlights: Load Video, View Reel, remove reels; clip markers sync to Drive",
-          "Share coaches: verify folder ids; top-bar font larger"
         ]
       }
     ];
