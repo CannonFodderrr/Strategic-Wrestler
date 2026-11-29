@@ -3494,23 +3494,26 @@
       videoBlobUrl = URL.createObjectURL(file);
       youtubeVideoId = null;
       const season = getActiveSeason();
-      const m = (season.matches || []).find(x => x.id === pendingMatSidePackage.matchId);
-      if (m) {
-        m.video = { type: "file", fileName: videoFileName, source: "mat-side", hasLocalBlob: true };
+      const packageMatchId = pendingMatSidePackage && pendingMatSidePackage.matchId;
+      const targetMatchId = packageMatchId || (activeMatch && activeMatch.id) || null;
+      if (season && targetMatchId) {
+        const m = (season.matches || []).find(x => x.id === targetMatchId);
+        if (m) {
+          m.video = { type: "file", fileName: videoFileName, source: "mat-side", hasLocalBlob: true };
+        }
       }
-      if (activeMatch && activeMatch.id === pendingMatSidePackage.matchId) {
+      if (activeMatch && (!packageMatchId || activeMatch.id === packageMatchId)) {
         activeMatch.videoFileName = videoFileName;
       }
       try { persist(); } catch (e) {}
       render();
-      if (!opts.silent) toast("Video attached for Scout review.", "success", 3500);
+      if (!opts.silent) toast("Video loaded for Scout review.", "success", 3500);
     }
     function triggerAttachMatSideVideo() {
-      if (!pendingMatSidePackage || !pendingMatSidePackage.matchId) {
-        return toast("Import a MatScorer score JSON first, then attach the video.");
-      }
+      // Video may be loaded on its own (no MatScorer JSON required).
+      const expectedName = (pendingMatSidePackage && pendingMatSidePackage.expectedVideoName) || "";
       if (typeof importVideoFromDriveOrFile === "function") {
-        importVideoFromDriveOrFile("matside", pendingMatSidePackage.expectedVideoName || "", applyMatSideVideoFile);
+        importVideoFromDriveOrFile("matside", expectedName, applyMatSideVideoFile);
         return;
       }
       const input = document.createElement("input");
@@ -7198,7 +7201,7 @@ function pauseVideoAndGetTime() {
       "admin_taxonomy": "The move taxonomy is the list of techniques available on the scoring pad, grouped by category and subcategory. Add moves your team drills so scoring matches your language, and remove ones you never use to keep the pad uncluttered. Changes apply immediately to the Scout page.",
       "roster_edit_athlete": "Set weight class, minimum weight, grade, and competition level, plus contact info for the athlete and up to two parents or guardians. Status flags mark an athlete as injured (INJ), suspended (SUSP), quit (QUIT), or redshirt (RS) \u2014 flagged athletes stay on the roster and keep their history but are visually separated in lists and print-outs. Archiving removes an athlete from active views without deleting any of their match data.",
       "scout_log": "Every scored action in order, with a timestamp in tenths of a second. Click an entry to edit the move, direction, or modifiers if you mis-tagged something live. Undo steps back one action at a time, newest first. Timestamps are what drive AI clip extraction later, so nudging one to the exact moment of the shot pays off if you plan to use video analysis.",
-      "scout_video": "Load footage three ways: upload a local video file, paste a YouTube URL, or import a scored match from the MatScorer phone app as JSON and attach the recording to it. With video loaded, every event you tag gets stamped against the playhead, which is what makes clip review and AI training possible.",
+      "scout_video": "Load footage three ways: upload a local video file, paste a YouTube URL, or import a scored match from the MatScorer phone app as JSON and/or load the match video independently. With video loaded, every event you tag gets stamped against the playhead, which is what makes clip review and AI training possible.",
       "license_trial": "The app runs on a 90-day trial from first launch. When online, the trial start is stored in Supabase (device id + Google email when connected) so clearing browser data cannot reset the clock for the same account. After expiry, scoring and roster edits lock until you enter a paid activation key verified via Supabase.",
       "calendar_day": "Take attendance, schedule an event, or leave a note for this date. Every wrestler starts unmarked \u2014 use Mark All Present for a normal practice and then adjust exceptions, which is far faster than marking individually. Lates are weighted, not free: on the Admin page you set how many lates equal one absence, so if that is set to 3, three lates subtract the same from an athlete's rate as a single absence, and a late is never double-counted as an absence. Setting it to 0 leaves lates out of the rate entirely while still recording them. Whether Excused absences count against the rate is also an Admin setting.",
       "sheet_varsity_dual": "Each row is one match. Click anywhere on a row to open its full Match Log \u2014 that is where you review every scored action and delete a match outright if it was scored on the wrong athlete or needs to be rescored from scratch. Click directly on the result text to edit a time without opening the log: pin times and technical fall times are both editable that way. Team points are calculated from the result and roll up into the dual score automatically, so correcting a result here corrects the team score too."
@@ -8743,11 +8746,11 @@ function pauseVideoAndGetTime() {
             <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--panelLine);">
               <div class="sec-label">MatScorer Live Package</div>
               <p style="font-size:11px; color:var(--muted); margin:0 0 8px 0;">
-                Import a scored match from the MatScorer phone app (JSON), then attach the recording.
+                Import a scored match JSON from MatScorer and/or load the match video on its own — video no longer requires the JSON first.
               </p>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
                 <button class="btn btn-gold" style="font-size:11px;" onclick="triggerImportMatSidePackage()">Import MatScorer JSON File</button>
-                <button class="btn btn-gold" style="font-size:11px;" onclick="triggerAttachMatSideVideo()">Attach MatScorer Video</button>
+                <button class="btn btn-gold" style="font-size:11px;" onclick="triggerAttachMatSideVideo()">Load MatScorer Video</button>
               </div>
             </div>
           </div>
@@ -12540,16 +12543,18 @@ async function testClipServerConnection() {
       match.opponentName = oppName;
       if (weight) match.assignedWeight = String(weight);
       if (!Array.isArray(match.events)) match.events = [];
-      // Keep opponent roster in sync for empty weights
+      // Keep opponent roster in sync — including clearing a removed name
+      if (!Array.isArray(bout.opponentRoster)) bout.opponentRoster = [];
+      let oppEntry = bout.opponentRoster.find(o => String(o.weightClass) === String(weight));
       if (oppName) {
-        if (!Array.isArray(bout.opponentRoster)) bout.opponentRoster = [];
-        let oppEntry = bout.opponentRoster.find(o => String(o.weightClass) === String(weight));
         if (!oppEntry) {
           oppEntry = { name: oppName, weightClass: String(weight || "") };
           bout.opponentRoster.push(oppEntry);
         } else {
           oppEntry.name = oppName;
         }
+      } else if (oppEntry) {
+        bout.opponentRoster = bout.opponentRoster.filter(o => o !== oppEntry);
       }
       syncBoutSheetMatchEventsToSeason(season, match);
       try { persist(); } catch (e) {}
@@ -12652,16 +12657,36 @@ async function testClipServerConnection() {
           m.boutId === bout.id && String(m.assignedWeight || "") === String(weight)
         ) || null;
       }
-      const ourW = match && match.wrestlerId
-        ? (season.roster || []).find(w => w.id === match.wrestlerId)
-        : (season.roster || []).find(w =>
+      // Only fall back to roster-by-weight when no match record exists yet.
+      // Once a match exists, empty names must stick (clearing name = forfeit / blank).
+      let ourW = null;
+      if (match && match.wrestlerId) {
+        ourW = (season.roster || []).find(w => w.id === match.wrestlerId) || null;
+      } else if (!match) {
+        ourW = (season.roster || []).find(w =>
             String(w.weightClass) === String(weight) &&
             (w.level || "Varsity") === "Varsity" &&
             (w.division || "Boys") === (bout.division === "Girls" ? "Girls" : (bout.division === "Both" ? (w.division || "Boys") : "Boys"))
-          );
+          ) || null;
+      }
       const oppFromRoster = (bout.opponentRoster || []).find(o => String(o.weightClass) === String(weight));
-      const ourName = (match && (match.wrestlerName || (ourW && ourW.name))) || (ourW && ourW.name) || "";
-      const oppName = (match && (match.opponent || match.opponentName)) || (oppFromRoster && oppFromRoster.name) || "";
+      let ourName = "";
+      if (match) {
+        if (match.wrestlerId) ourName = (ourW && ourW.name) || match.wrestlerName || "";
+        else ourName = match.wrestlerName ? String(match.wrestlerName) : "";
+      } else {
+        ourName = (ourW && ourW.name) || "";
+      }
+      let oppName = "";
+      if (match) {
+        if (Object.prototype.hasOwnProperty.call(match, "opponent") || match.opponentName != null) {
+          oppName = String(match.opponent || match.opponentName || "");
+        } else {
+          oppName = (oppFromRoster && oppFromRoster.name) || "";
+        }
+      } else {
+        oppName = (oppFromRoster && oppFromRoster.name) || "";
+      }
       const events = (match && match.events) ? match.events.slice() : [];
       const r = typeof classifyMatchResult === "function" ? classifyMatchResult(events) : { ourP: 0, oppP: 0, result: "—", method: "" };
       const defs = boutSheetBasicStatDefs();
@@ -16713,7 +16738,7 @@ function computeRawStatsBundle(wrestlerId) {
       const season = getActiveSeason();
       ensureSeasonCalendar(season);
       const day = getAttendanceForDate(dateStr);
-      (season.roster || []).forEach(w => {
+      (season.roster || []).filter(w => !w.archived && !w.quit).forEach(w => {
         day[w.id] = { status: "present", injuryRelated: !!w.injured };
       });
       persist();
@@ -16743,7 +16768,7 @@ function computeRawStatsBundle(wrestlerId) {
     function summarizeDayAttendance(dateStr) {
       const season = getActiveSeason();
       ensureSeasonCalendar(season);
-      const roster = season.roster || [];
+      const roster = (season.roster || []).filter(w => !w.archived && !w.quit);
       const day = season.attendance[dateStr] || {};
       const hasAtt = Object.keys(day).length > 0;
       let present = 0, excused = 0, absent = 0, late = 0, unknown = 0;
@@ -19616,7 +19641,9 @@ const aiBody = `
         const sum = summarizeDayAttendance(dateStr);
         const bouts = (season.bouts || []).filter(b => b.date === dateStr);
         const customs = (season.calendarEntries || []).filter(e => e.date === dateStr);
-        let roster = [...(season.roster || [])].sort((a,b) => (Number(a.weightClass)||0)-(Number(b.weightClass)||0));
+        let roster = [...(season.roster || [])]
+          .filter(w => !w.archived && !w.quit)
+          .sort((a,b) => (Number(a.weightClass)||0)-(Number(b.weightClass)||0));
         if (calendarAttDivisionFilter === "Boys" || calendarAttDivisionFilter === "Girls") {
           roster = roster.filter(w => w.division === calendarAttDivisionFilter);
         }
