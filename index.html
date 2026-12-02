@@ -7505,14 +7505,21 @@ function pauseVideoAndGetTime() {
     function getWrestlerRecord(wrestlerId) {
       const season = getActiveSeason();
       const wrestler = (season.roster || []).find(w => w.id === wrestlerId);
+      const nameKey = wrestler ? String(wrestler.name || "").trim().toLowerCase().replace(/\s+/g, " ") : "";
       let wins = 0, losses = 0, ties = 0;
-      season.matches.filter(m => m.wrestlerId === wrestlerId).forEach(m => {
+      (season.matches || []).filter(m => {
+        if (m.wrestlerId === wrestlerId) return true;
+        if (!m.wrestlerId && nameKey && String(m.wrestlerName || "").trim().toLowerCase().replace(/\s+/g, " ") === nameKey) return true;
+        return false;
+      }).forEach(m => {
         if (!shouldCountMatchForRecord(m, wrestler)) return;
-        const evs = season.events.filter(e => e.matchId === m.id);
-        const r = classifyMatchResult(evs);
+        const r = (typeof resolveMatchOutcome === "function")
+          ? resolveMatchOutcome(season, m)
+          : classifyMatchResult((season.events || []).filter(e => e.matchId === m.id));
+        if (!r || r.result === "unscored") return;
         if (r.result === "win") wins++;
         else if (r.result === "loss") losses++;
-        else ties++;
+        else if (r.result === "tie") ties++;
       });
       return ties > 0 ? `${wins}-${losses}-${ties}` : `${wins}-${losses}`;
     }
@@ -14361,8 +14368,13 @@ function computeRawStatsBundle(wrestlerId) {
       let teamPts = 0, teamPtsAgainst = 0;
       const wrestler = wrestlerId ? (season.roster || []).find(w => w.id === wrestlerId) : null;
       matches.forEach(m => {
-        const evs = events.filter(e => e.matchId === m.id);
-        const r = classifyMatchResult(evs);
+        const evs = (typeof getEventsForMatch === "function")
+          ? getEventsForMatch(season, m)
+          : events.filter(e => e.matchId === m.id);
+        const r = (typeof resolveMatchOutcome === "function")
+          ? resolveMatchOutcome(season, m)
+          : classifyMatchResult(evs);
+        if (!r || r.result === "unscored") return;
         // Team points always count; win totals respect JV/Exh flags
         const countRecord = wrestlerId ? shouldCountMatchForRecord(m, wrestler) : true;
         if (r.result === "win") {
@@ -15302,15 +15314,84 @@ function computeRawStatsBundle(wrestlerId) {
     function isVarsityWrestler(w) {
       if (!w) return false;
       const lv = String(w.level || "Varsity").trim();
-      return !lv || /^varsity$/i.test(lv) || /^starting$/i.test(lv);
+      return !lv || /varsity|starting/i.test(lv);
     }
 
     function isVarsityMatch(m) {
       if (!m) return true;
       const lv = String(m.level || m.competitionLevel || "Varsity").trim();
-      if (!lv || /^varsity$/i.test(lv) || /^starting$/i.test(lv) || /^both$/i.test(lv)) return true;
-      if (recordBookIncludeExh && /^exh/i.test(lv)) return true;
-      return false;
+      if (!lv) return true;
+      // Treat any level that contains Varsity/Starting/Both as varsity dual scoring
+      if (/varsity|starting|^both$/i.test(lv)) return true;
+      if (recordBookIncludeExh && /exh/i.test(lv)) return true;
+      // Explicit JV / Exhibition excluded (unless exh included above)
+      if (typeof isJvLevel === "function" && isJvLevel(lv)) return false;
+      if (typeof isExhibitionLevel === "function" && isExhibitionLevel(lv)) return false;
+      // Unknown non-JV levels still count for Varsity record book (matches older saves)
+      return true;
+    }
+
+    /** Events for a match: season.events by matchId, else match.events. Do not require wrestlerId on events. */
+    function getEventsForMatch(season, match) {
+      if (!match) return [];
+      const mid = match.id;
+      if (!mid) return Array.isArray(match.events) ? match.events.slice() : [];
+      const fromSeason = ((season && season.events) || []).filter(e => e && e.matchId === mid);
+      if (fromSeason.length) return fromSeason;
+      if (Array.isArray(match.events) && match.events.length) return match.events.slice();
+      return [];
+    }
+
+    /**
+     * Resolve win/loss/tie for record-keeping.
+     * Prefer event log; fall back to quickResult / stored scores so Quick Score and
+     * incomplete event linkage still populate the Record Book and W-L displays.
+     * Returns { result: 'win'|'loss'|'tie'|'unscored', method, ourP, oppP }.
+     */
+    function resolveMatchOutcome(season, match) {
+      if (!match) return { result: "unscored", method: "", ourP: 0, oppP: 0 };
+      const evs = getEventsForMatch(season, match);
+      if (evs.length) {
+        try {
+          if (typeof classifyMatchResult === "function") {
+            return classifyMatchResult(evs);
+          }
+        } catch (e) {}
+      }
+      const raw = String(match.quickResult || match.result || match.finalResult || "").trim().toLowerCase();
+      if (raw) {
+        let method = "decision";
+        if (/\bpin\b|fall/.test(raw)) method = "pin";
+        else if (/\btech\b|\btf\b|tech fall/.test(raw)) method = "tech";
+        else if (/\bmajor\b|\bmd\b/.test(raw)) method = "major";
+        else if (/forfeit|\bff\b/.test(raw)) method = "forfeit";
+        else if (/\bdq\b|disqual/.test(raw)) method = "dq";
+        if (/^(w|win)\b/.test(raw) || raw === "w" || /\bwin\b/.test(raw)) {
+          return { result: "win", method, ourP: Number(match.quickOurScore) || 0, oppP: Number(match.quickOppScore) || 0 };
+        }
+        if (/^(l|loss)\b/.test(raw) || raw === "l" || /\bloss\b/.test(raw)) {
+          return { result: "loss", method, ourP: Number(match.quickOurScore) || 0, oppP: Number(match.quickOppScore) || 0 };
+        }
+        if (/tie|draw/.test(raw)) {
+          return { result: "tie", method: "tie", ourP: Number(match.quickOurScore) || 0, oppP: Number(match.quickOppScore) || 0 };
+        }
+      }
+      const ourCand = match.quickOurScore != null ? match.quickOurScore
+        : (match.ourPoints != null ? match.ourPoints
+          : (match.ourScore != null ? match.ourScore : null));
+      const oppCand = match.quickOppScore != null ? match.quickOppScore
+        : (match.oppPoints != null ? match.oppPoints
+          : (match.oppScore != null ? match.oppScore : null));
+      if (ourCand != null && oppCand != null && ourCand !== "" && oppCand !== "") {
+        const our = Number(ourCand);
+        const opp = Number(oppCand);
+        if (isFinite(our) && isFinite(opp)) {
+          if (our > opp) return { result: "win", method: "decision", ourP: our, oppP: opp };
+          if (opp > our) return { result: "loss", method: "decision", ourP: our, oppP: opp };
+          return { result: "tie", method: "tie", ourP: our, oppP: opp };
+        }
+      }
+      return { result: "unscored", method: "", ourP: 0, oppP: 0 };
     }
 
     function recordBookSeasonLabel(season) {
@@ -15333,15 +15414,27 @@ function computeRawStatsBundle(wrestlerId) {
       if (!isVarsityWrestler(wrestler)) {
         return { wins: 0, losses: 0, ties: 0, td: 0, nf: 0, rev: 0, esc: 0, pins: 0, tech: 0 };
       }
-      const matches = (season.matches || []).filter(m => m.wrestlerId === wrestlerId && isVarsityMatch(m));
-      const events = (season.events || []).filter(e => e.wrestlerId === wrestlerId);
+      const nameKey = recordBookNormalizeName(wrestler && wrestler.name);
+      const matches = (season.matches || []).filter(m => {
+        if (!isVarsityMatch(m)) return false;
+        if (m.wrestlerId === wrestlerId) return true;
+        // Bout-sheet / quick-score rows sometimes lack wrestlerId but still have the name
+        if (!m.wrestlerId && nameKey && recordBookNormalizeName(m.wrestlerName) === nameKey) return true;
+        return false;
+      });
       let wins = 0, losses = 0, ties = 0, pins = 0, tech = 0;
-      const matchIds = new Set(matches.map(m => m.id));
+      const matchIds = new Set();
+      const allMatchEvents = [];
       matches.forEach(m => {
-        const evs = events.filter(e => e.matchId === m.id);
-        const r = classifyMatchResult(evs);
         const countRecord = wrestler ? shouldCountMatchForRecord(m, wrestler) : true;
         if (!countRecord) return;
+        const r = (typeof resolveMatchOutcome === "function")
+          ? resolveMatchOutcome(season, m)
+          : classifyMatchResult(getEventsForMatch(season, m));
+        if (!r || r.result === "unscored") return;
+        matchIds.add(m.id);
+        const evs = getEventsForMatch(season, m);
+        evs.forEach(e => allMatchEvents.push(e));
         if (r.result === "win") {
           wins++;
           if (r.method === "pin") pins++;
@@ -15349,16 +15442,16 @@ function computeRawStatsBundle(wrestlerId) {
         } else if (r.result === "loss") losses++;
         else if (r.result === "tie") ties++;
       });
-      const countMove = (cat, dir, outcome) => events.filter(e => {
-        if (!matchIds.has(e.matchId)) return false;
+      const countMove = (cat, dir, outcome) => allMatchEvents.filter(e => {
+        if (!e || !matchIds.has(e.matchId)) return false;
         if (e.category !== cat) return false;
         if (dir && e.direction !== dir) return false;
         if (outcome && e.outcome !== outcome) return false;
         return true;
       }).length;
       const td = countMove("Takedown", "offense", "success");
-      const nf = events.filter(e =>
-        matchIds.has(e.matchId) &&
+      const nf = allMatchEvents.filter(e =>
+        e && matchIds.has(e.matchId) &&
         e.category === "Near Fall / Pin" && e.direction === "offense" && e.outcome === "success" &&
         /nf|near\s*fall/i.test(String(e.move || e.detail || ""))
       ).length;
