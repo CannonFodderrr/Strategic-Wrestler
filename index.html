@@ -2197,7 +2197,7 @@
       googleDriveRootFolderId: "",
       googleDriveRootFolderName: "",
       /** Preferred Gemini model id (tried first) */
-      preferredAiModel: "gemini-3.6-flash",
+      preferredAiModel: "gemini-3.8-flash",
       downloadTarget: "drive", // local | drive — prefer Drive when connected
       /** Coach emails — shared as Drive Editor on team folders */
       coachShareEmails: "",
@@ -9596,8 +9596,8 @@ function pauseVideoAndGetTime() {
             <select id="ai-preferred-model" class="input" style="margin-bottom:8px;"
               onchange="appConfig.preferredAiModel = this.value; persist();"
               ${!boutReady ? 'disabled' : ''}>
-              ${["gemini-3.6-flash","gemini-3.7-flash","gemini-3.5-flash","gemini-2.0-flash","gemini-flash-latest","gemini-2.0-flash-lite"].map(id =>
-                `<option value="${swEsc(id)}" ${(appConfig.preferredAiModel || 'gemini-3.6-flash') === id ? 'selected' : ''}>${swEsc(id)}</option>`
+              ${["gemini-3.8-flash","gemini-3.7-flash","gemini-3.6-flash","gemini-3.5-flash","gemini-3.5-flash-lite","gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"].map(id =>
+                `<option value="${swEsc(id)}" ${(appConfig.preferredAiModel || 'gemini-3.8-flash') === id ? 'selected' : ''}>${swEsc(id)}</option>`
               ).join("")}
             </select>
             <label style="font-size:11px; color:var(--muted);">Gemini API Key (saved on this browser)</label>
@@ -12219,16 +12219,26 @@ async function testClipServerConnection() {
         }
 
         const matchPayload = { ...m, ourW, oppW, assignedWeight, isBumped, matchWeightClass: matchWt, rosterWeightClass: rosterWt || m.rosterWeightClass };
-        if (m.level === "Varsity") varsityMatches.push(matchPayload);
+        if (typeof isVarsityMatch === "function" ? isVarsityMatch(m) : (m.level === "Varsity" || !m.level)) varsityMatches.push(matchPayload);
         else jvExhMatches.push(matchPayload);
       });
 
       const varsityRowsHtml = currentWeights.map(weight => {
-        const matchesAtWeight = varsityMatches.filter(m => m.assignedWeight === weight);
+        const matchesAtWeight = varsityMatches.filter(m => String(m.assignedWeight || "") === String(weight));
         if (matchesAtWeight.length === 0) {
           const boutDiv = (activeBout && activeBout.division) || "Boys";
-          const ourW = season.roster.find(w => w.weightClass === weight && w.level === "Varsity" && (w.division || "Boys") === boutDiv);
-          const oppW = activeBout && activeBout.opponentRoster ? activeBout.opponentRoster.find(o => o.weightClass === weight) : null;
+          // Placeholder match with intentionally cleared names still "owns" this weight
+          const blankMatch = (season.matches || []).find(m =>
+            m.boutId === store.activeBoutId &&
+            String(m.assignedWeight || m.weightClass || "") === String(weight) &&
+            (m.sheetHomeBlank || m.sheetOppBlank || (!m.wrestlerId && !(m.wrestlerName || "").trim()))
+          );
+          const ourW = blankMatch && (blankMatch.sheetHomeBlank || !(blankMatch.wrestlerName || "").trim())
+            ? null
+            : season.roster.find(w => String(w.weightClass) === String(weight) && (w.level === "Varsity" || !w.level || /varsity|starting/i.test(String(w.level||""))) && (w.division || "Boys") === boutDiv);
+          const oppW = blankMatch && (blankMatch.sheetOppBlank || !(blankMatch.opponent || blankMatch.opponentName || "").trim())
+            ? null
+            : (activeBout && activeBout.opponentRoster ? activeBout.opponentRoster.find(o => String(o.weightClass) === String(weight)) : null);
           // Auto forfeit scoring when a side has no athlete at this weight (Varsity duals)
           let autoResult = "—";
           let autoOur = 0, autoOpp = 0;
@@ -12300,7 +12310,7 @@ async function testClipServerConnection() {
           return `
             <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
               <td><strong>${swEsc(m.assignedWeight)}</strong> ${m.isBumped ? '<span style="color:var(--gold); font-size:9px;">[↑ Bumped]</span>' : ''}</td>
-              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${m.ourW ? `${swEsc(m.ourW.name)}` : (m.wrestlerName ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
+              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
               <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
               <td>Varsity</td>
               <td style="font-weight:700; color:${resultStr.includes('WIN') ? 'var(--green)' : 'var(--red)'};" onclick="event.stopPropagation();">${resultStr}</td>
@@ -12346,7 +12356,7 @@ async function testClipServerConnection() {
         return `
           <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
             <td><strong>${swEsc(m.assignedWeight)}</strong></td>
-            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${m.ourW ? swEsc(m.ourW.name) : (m.wrestlerName ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
+            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
             <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
             <td>${swEsc(m.level)}</td>
             <td style="font-weight:700; color:${resultStr.includes('WIN') ? 'var(--green)' : 'var(--red)'};" onclick="event.stopPropagation();">${resultStr}</td>
@@ -12496,8 +12506,10 @@ async function testClipServerConnection() {
       if (!name) {
         match.wrestlerId = null;
         match.wrestlerName = "";
+        match.sheetHomeBlank = true; // intentional clear — do not auto-fill from roster
         return null;
       }
+      match.sheetHomeBlank = false;
       let wrestler = (season.roster || []).find(w =>
         String(w.name || "").trim().toLowerCase() === name.toLowerCase()
       );
@@ -12548,7 +12560,10 @@ async function testClipServerConnection() {
       resolveBoutSheetOurWrestler(season, bout, match, ourName, weight);
       match.opponent = oppName;
       match.opponentName = oppName;
+      match.sheetOppBlank = !oppName;
       if (weight) match.assignedWeight = String(weight);
+      // Keep level Varsity so the row stays on the dual sheet after name clears
+      if (!match.level) match.level = "Varsity";
       if (!Array.isArray(match.events)) match.events = [];
       // Keep opponent roster in sync — including clearing a removed name
       if (!Array.isArray(bout.opponentRoster)) bout.opponentRoster = [];
@@ -12679,14 +12694,16 @@ async function testClipServerConnection() {
       const oppFromRoster = (bout.opponentRoster || []).find(o => String(o.weightClass) === String(weight));
       let ourName = "";
       if (match) {
-        if (match.wrestlerId) ourName = (ourW && ourW.name) || match.wrestlerName || "";
+        if (match.sheetHomeBlank) ourName = "";
+        else if (match.wrestlerId) ourName = (ourW && ourW.name) || match.wrestlerName || "";
         else ourName = match.wrestlerName ? String(match.wrestlerName) : "";
       } else {
         ourName = (ourW && ourW.name) || "";
       }
       let oppName = "";
       if (match) {
-        if (Object.prototype.hasOwnProperty.call(match, "opponent") || match.opponentName != null) {
+        if (match.sheetOppBlank) oppName = "";
+        else if (Object.prototype.hasOwnProperty.call(match, "opponent") || match.opponentName != null) {
           oppName = String(match.opponent || match.opponentName || "");
         } else {
           oppName = (oppFromRoster && oppFromRoster.name) || "";
@@ -12729,11 +12746,17 @@ async function testClipServerConnection() {
             <div class="grid-2" style="margin-bottom:10px;">
               <div>
                 <label class="fld-label">Home / Our athlete</label>
-                <input id="bse-our-name" class="input" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler" />
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input id="bse-our-name" class="input" style="margin-bottom:0; flex:1;" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler (blank = FORFEIT)" />
+                  <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk); white-space:nowrap;" onclick="document.getElementById('bse-our-name').value='';" title="Clear home name (forfeit)">Clear</button>
+                </div>
               </div>
               <div>
                 <label class="fld-label">Opponent athlete</label>
-                <input id="bse-opp-name" class="input" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent" />
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input id="bse-opp-name" class="input" style="margin-bottom:0; flex:1;" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent (blank = FORFEIT)" />
+                  <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk); white-space:nowrap;" onclick="document.getElementById('bse-opp-name').value='';" title="Clear opponent name (forfeit)">Clear</button>
+                </div>
               </div>
             </div>
             <div class="stat-box" style="margin-bottom:10px; font-size:12px;">
@@ -15474,11 +15497,21 @@ function computeRawStatsBundle(wrestlerId) {
       return String(a.name).localeCompare(String(b.name));
     }
 
+    function recordBookEntryKey(entry) {
+      return recordBookNormalizeName(entry && entry.name) + "|" + String((entry && (entry.yearStr || entry.year)) || "");
+    }
+
     function mergeRecordList(list, entry, compareFn, limit) {
       const lim = limit || 10;
-      const key = recordBookNormalizeName(entry.name) + "|" + String(entry.yearStr || entry.year || "");
-      const next = (list || []).filter(r => (recordBookNormalizeName(r.name) + "|" + String(r.yearStr || r.year || "")) !== key);
-      next.push(entry);
+      const key = recordBookEntryKey(entry);
+      const existing = (list || []).find(r => recordBookEntryKey(r) === key);
+      const next = (list || []).filter(r => recordBookEntryKey(r) !== key);
+      let chosen = entry;
+      // When the same athlete/year already exists, keep the *better* mark (compareFn: best first).
+      if (existing && typeof compareFn === "function") {
+        chosen = compareFn(existing, entry) <= 0 ? existing : entry;
+      }
+      next.push(chosen);
       next.sort(compareFn);
       return next.slice(0, lim);
     }
@@ -15601,9 +15634,21 @@ function computeRawStatsBundle(wrestlerId) {
         }
         scrubSampleEntries(bucket.singleSeason);
         scrubSampleEntries(bucket.career);
-        bucket.singleSeason = unionLists(bucket.singleSeason, single, function (a, b) {
+        // Live seasons are source of truth for current year marks; keep prior-year-only
+        // historical rows from the saved book so deleted seasons still contribute.
+        const cmpSs = function (a, b) {
           return (a.recordStr != null && b.recordStr != null && (a.wins != null)) ? recordBookCompareWl(a, b) : recordBookCompareVal(a, b);
+        };
+        // Start from freshly computed single-season map (all current seasons)
+        let mergedSingle = {};
+        Object.keys(single || {}).forEach(k => { mergedSingle[k] = (single[k] || []).slice(); });
+        // Fold previous book entries (prefer better when same name|year)
+        Object.keys(bucket.singleSeason || {}).forEach(k => {
+          (bucket.singleSeason[k] || []).forEach(entry => {
+            mergedSingle[k] = mergeRecordList(mergedSingle[k], entry, cmpSs, 10);
+          });
         });
+        bucket.singleSeason = mergedSingle;
         Object.keys(bucket.singleSeason).forEach(k => {
           const list = bucket.singleSeason[k] || [];
           const isWt = k.indexOf("wt|") === 0;
@@ -18187,7 +18232,7 @@ ${helpIcon('admin_license_trial')}
             aiAnalysisBackend === 'openai' ? ["gpt-4o-mini","gpt-4o","gpt-4.1-mini"] :
             aiAnalysisBackend === 'anthropic' ? ["claude-3-5-haiku-latest","claude-3-5-sonnet-latest"] :
             aiAnalysisBackend === 'xai' ? ["grok-2-latest","grok-3-mini","grok-3"] :
-            ["gemini-3.6-flash","gemini-3.7-flash","gemini-3.5-flash","gemini-2.0-flash","gemini-flash-latest"]
+            ["gemini-3.8-flash","gemini-3.7-flash","gemini-3.6-flash","gemini-3.5-flash","gemini-flash-latest","gemini-2.5-flash"]
           ).map(id => `<option value="${swEsc(id)}" ${(appConfig.preferredAiModel || id) === id ? 'selected' : ''}>${swEsc(id)}</option>`).join("")}
         </select>
         <label class="field-label">API key</label>
@@ -21218,19 +21263,80 @@ const aiBody = `
       };
     }
 
-    async function callGeminiGenerate(key, contentsParts, statusDiv) {
-      // Prefer coach-selected model, then current public flash IDs.
-      const preferred = (appConfig && appConfig.preferredAiModel) ? String(appConfig.preferredAiModel).trim() : "";
-      const AI_MODEL_CANDIDATES = [
-        preferred,
-        "gemini-3.6-flash",
+    /** Cached Gemini model ids that support generateContent (refreshed periodically). */
+    let geminiModelCache = { at: 0, ids: [] };
+    const GEMINI_MODEL_CACHE_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+    /** Built-in fallback order — updated for current API; live listModels overrides when available. */
+    function defaultGeminiModelCandidates() {
+      return [
+        "gemini-3.8-flash",
         "gemini-3.7-flash",
+        "gemini-3.6-flash",
         "gemini-3.5-flash",
-        "gemini-2.0-flash",
+        "gemini-3.5-flash-lite",
         "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
         "gemini-2.0-flash-lite"
-      ].filter((id, idx, arr) => id && arr.indexOf(id) === idx);
-      let data = null, lastErr = null;
+      ];
+    }
+
+    async function fetchGeminiModelIds(key) {
+      const now = Date.now();
+      if (geminiModelCache.ids.length && (now - geminiModelCache.at) < GEMINI_MODEL_CACHE_MS) {
+        return geminiModelCache.ids.slice();
+      }
+      try {
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(key) + "&pageSize=100");
+        if (!res.ok) throw new Error("listModels " + res.status);
+        const data = await res.json();
+        const ids = [];
+        (data.models || []).forEach(m => {
+          const name = String(m.name || "").replace(/^models\//, "");
+          const methods = m.supportedGenerationMethods || m.supported_generation_methods || [];
+          const canGen = !methods.length || methods.indexOf("generateContent") >= 0;
+          if (!name || !canGen) return;
+          // Prefer flash / lite text models for coaching plans (skip image/tts/live specialty ids)
+          if (/embed|image|tts|live|robotics|computer-use|nano-banana/i.test(name)) return;
+          ids.push(name);
+        });
+        // Prefer flash family first
+        ids.sort((a, b) => {
+          const score = (id) => {
+            let s = 0;
+            if (/flash-latest/i.test(id)) s += 100;
+            if (/3\.8.*flash/i.test(id)) s += 90;
+            if (/3\.7.*flash/i.test(id)) s += 80;
+            if (/3\.6.*flash/i.test(id)) s += 70;
+            if (/3\.5.*flash(?!.*lite)/i.test(id)) s += 60;
+            if (/flash/i.test(id)) s += 40;
+            if (/lite/i.test(id)) s += 10;
+            return s;
+          };
+          return score(b) - score(a) || a.localeCompare(b);
+        });
+        if (ids.length) {
+          geminiModelCache = { at: now, ids: ids };
+          return ids.slice();
+        }
+      } catch (e) {
+        console.warn("Gemini listModels failed, using built-in fallbacks", e);
+      }
+      return defaultGeminiModelCandidates();
+    }
+
+    async function callGeminiGenerate(key, contentsParts, statusDiv) {
+      // Prefer coach-selected model, then live listModels, then built-in fallbacks.
+      // This keeps training plans working when Google retires model IDs.
+      const preferred = (appConfig && appConfig.preferredAiModel) ? String(appConfig.preferredAiModel).trim() : "";
+      let liveIds = [];
+      try { liveIds = await fetchGeminiModelIds(key); } catch (e) { liveIds = []; }
+      const AI_MODEL_CANDIDATES = [preferred]
+        .concat(liveIds)
+        .concat(defaultGeminiModelCandidates())
+        .filter((id, idx, arr) => id && arr.indexOf(id) === idx);
+      let data = null, lastErr = null, usedModel = null;
       let attempt = 0;
       const maxPasses = 2;
       for (let pass = 0; pass < maxPasses && !data; pass++) {
@@ -21253,7 +21359,7 @@ const aiBody = `
             await new Promise(r => setTimeout(r, 800 + attempt * 400));
             continue;
           }
-          if (res.ok) { data = await res.json(); break; }
+          if (res.ok) { data = await res.json(); usedModel = modelId; break; }
           let errMsg = "Gemini API error.";
           try { const errData = await res.json(); errMsg = errData.error?.message || errMsg; } catch (e) {}
           lastErr = errMsg;
@@ -21268,6 +21374,15 @@ const aiBody = `
           }
           await new Promise(r => setTimeout(r, waitMs));
         }
+      }
+      if (data && usedModel && preferred && usedModel !== preferred) {
+        try {
+          // Soft-migrate preferred model when the old id is gone
+          if (/not found|no longer available/i.test(String(lastErr || ""))) {
+            appConfig.preferredAiModel = usedModel;
+            try { persist(); } catch (e) {}
+          }
+        } catch (e) {}
       }
       if (!data) {
         const hint = /high demand|overloaded|resource exhausted|429|503/i.test(lastErr || "")
