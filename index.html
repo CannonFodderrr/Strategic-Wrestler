@@ -1113,6 +1113,10 @@
       }
 
       if (style === "Folkstyle") {
+        // Freestyle-only turn holds stay out of Folkstyle scoring pad
+        if (base.Turns && typeof base.Turns === "object" && !Array.isArray(base.Turns)) {
+          delete base.Turns.Freestyle;
+        }
         return base;
       }
 
@@ -1165,6 +1169,37 @@
       return Object.keys(getVisibleMoveGroups()).filter(c => categoryAllowedInStyle(c));
     }
 
+    /** Ensure newly shipped moves/modifiers exist without wiping coach customizations. */
+    function ensureNewTaxonomyEntries() {
+      try {
+        if (!taxonomy || !taxonomy.MOVE_GROUPS) return;
+        const td = taxonomy.MOVE_GROUPS.Takedown;
+        if (td && typeof td === "object") {
+          const add = (sub, items) => {
+            if (!Array.isArray(td[sub])) td[sub] = [];
+            items.forEach(m => { if (!td[sub].includes(m)) td[sub].push(m); });
+          };
+          add("Shots", ["Sweep Single", "Snatch Single"]);
+          add("Throws", ["Cement Mixer", "Gator Roll"]);
+          add("Ducks / Slides", ["Duck", "Slide-by"]);
+        }
+        const turns = taxonomy.MOVE_GROUPS.Turns;
+        if (turns && typeof turns === "object" && !Array.isArray(turns)) {
+          if (!Array.isArray(turns.Nelsons)) turns.Nelsons = [];
+          ["Power Half", "Claw"].forEach(m => { if (!turns.Nelsons.includes(m)) turns.Nelsons.push(m); });
+          if (!Array.isArray(turns.Other)) turns.Other = [];
+          if (!turns.Other.includes("Butcher")) turns.Other.push("Butcher");
+          if (!Array.isArray(turns.Freestyle)) turns.Freestyle = ["Gut Wrench", "Leg Lace"];
+        }
+        if (!Array.isArray(taxonomy.TIE_MODIFIERS)) taxonomy.TIE_MODIFIERS = [];
+        ["Reshot", "Misdirection"].forEach(t => {
+          if (!taxonomy.TIE_MODIFIERS.includes(t)) taxonomy.TIE_MODIFIERS.push(t);
+        });
+      } catch (e) { console.warn("ensureNewTaxonomyEntries", e); }
+    }
+
+
+
 
 
     const AWARD_ICONS = [
@@ -1178,37 +1213,42 @@
     const DEFAULT_TAXONOMY = {
       MOVE_GROUPS: {
         "Takedown": {
-          "Shots": ["Single Leg", "Double Leg", "High Crotch", "Ankle Pick", "Fireman's Carry", "Dresser Dump"],
-          "Throws": ["Pinch Headlock", "Sag Headlock", "Harai Goshi", "Lat Drop", "Cow Catcher", "Pancake"],
-          "Ducks / Slides": ["Kolat Duck", "Hildebrandt Slide-By"],
+          "Shots": ["Single Leg", "Sweep Single", "Snatch Single", "Double Leg", "High Crotch", "Ankle Pick", "Fireman's Carry", "Dresser Dump"],
+          "Throws": ["Pinch Headlock", "Sag Headlock", "Harai Goshi", "Lat Drop", "Cow Catcher", "Pancake", "Cement Mixer", "Gator Roll"],
+          "Ducks / Slides": ["Duck", "Slide-by", "Kolat Duck", "Hildebrandt Slide-By"],
           "Go Behinds": ["Snap Down", "Front Headlock", "Arm Drag"],
           "Defensive": ["Sprawl Go Behind", "Leg Elevator", "Broomstick", "Headlock Roll Through", "Spladle"],
           "Other": ["Standing Cradle", "Scramble", "Undefined"]
         },
-        "Escape": ["Stand-Up", "Switch", "Sit-Out", "Scramble"],
-        "Reversal": ["Standing Switch", "Roll", "Switch", "Granby Roll", "Peterson", "Out the Back", "Head Hook", "Arm Hook", "Scramble"],
+        "Escape": ["Stand-Up", "Sit-Out", "Switch", "Scramble"],
+        "Reversal": ["Switch", "Standing Switch", "Granby Roll", "Peterson", "Roll", "Out the Back", "Head Hook", "Arm Hook", "Scramble"],
         "Turns": {
-          "Nelsons": ["Half", "Quarter", "3/4"],
+          "Nelsons": ["Half", "Power Half", "Quarter", "3/4", "Claw"],
           "Arm Bars": ["Arm Bar", "Double Arm Bar", "Bar and Half"],
           "Tilts": ["2 on 1 Tilt", "Clemson Tilt", "Ball and Chain"],
           "Cradles": ["Near Side Cradle", "Far Side Cradle", "Head In Side Cradle"],
+          "Other": ["Butcher"],
           "Freestyle": ["Gut Wrench", "Leg Lace"]
         },
         "Near Fall / Pin": ["2-Point NF", "3-Point NF", "4-Point NF", "5-Point NF", "Pin / Fall"],
         "Penalty/DQ": ["Caution", "Full Nelson", "Locked Hands", "Illegal Move", "Stalling", "Unsportsmanlike", "Forfeit"]
       },
+      /* Grouped by similarity for Scout pad readability */
       TIE_MODIFIERS: [
-        "Fake", "Overhook", "Underhook", "Over/Under", "Collar Tie", "Club", "Snap", "Inside Tie", "Outside Tie", "Over Tie", "Wrist Control", "Elbow Control", "Russian", "Wrist Pass", "Arm Drag", "2 on 1", "Poor Penetration",
-        "Head Position", "Poor Head Position", "Both Wrists", "Post", "Standing", "On Knee",
-        "Top Position", "Bottom Position", "Front Headlock"
+        "Fake", "Misdirection", "Reshot",
+        "Collar Tie", "Over Tie", "Inside Tie", "Outside Tie", "Club", "Snap",
+        "Underhook", "Overhook", "Over/Under", "Russian", "2 on 1",
+        "Wrist Control", "Elbow Control", "Both Wrists", "Wrist Pass", "Arm Drag",
+        "Head Position", "Poor Head Position", "Poor Penetration", "Post",
+        "Front Headlock", "Standing", "On Knee", "Top Position", "Bottom Position"
       ],
       FINISH_MODIFIERS: [
-        "Inside Trip", "Outside Trip", "Crack Down", "Backside Finish", "Cut to Double", "Dump", "Scramble", "Down Block", "Sprawl", "Whizzer", "Crossface", "Mat Return", "Cut Loose",
-        "Belly Whizzer", "Step Over",
-        "Arm Chop", "Tight Waist Far Ankle", "Tight Waist Near Ankle", "Spiral Ride", "Far Knee Far Ankle"
+        "Inside Trip", "Outside Trip", "Dump", "Crack Down", "Backside Finish", "Cut to Double",
+        "Sprawl", "Down Block", "Whizzer", "Belly Whizzer", "Crossface", "Step Over", "Mat Return", "Cut Loose", "Scramble",
+        "Arm Chop", "Tight Waist Far Ankle", "Tight Waist Near Ankle", "Far Knee Far Ankle", "Spiral Ride"
       ],
       RIDE_MODIFIERS: [
-        "Single Leg", "Double Leg", "Cross Body", "Iowa", "Blair", "Claw", "Crab", "2 on 1", "Spiral Ride"
+        "Spiral Ride", "Claw", "Crab", "Blair", "Iowa", "Cross Body", "2 on 1", "Single Leg", "Double Leg"
       ]
     };
 
@@ -2365,6 +2405,7 @@
     let editEventMoveCategory = ""; // filter key for Edit Logged Action move dropdown
     let editModifierSubView = "ties"; // ties | finishes | rides in Edit Logged Action
     let viewingMatchId = null;
+    let boutSheetClickMode = "edit"; // "edit" = name/stats modal; "log" = match log
     let editingWrestler = null;
     let editingBout = null;
     let expandedStatMove = null;
@@ -3398,8 +3439,8 @@
       const folderId = lastMatSideImportMeta && lastMatSideImportMeta.folderId;
       if (folderId && typeof isGoogleSignedIn === "function" && isGoogleSignedIn() && typeof listDriveFilesInFolder === "function") {
         try {
-          let files = await listDriveFilesInFolder(folderId, { mimeContains: "video/", pageSize: 40 });
-          const extra = await listDriveFilesInFolder(folderId, { pageSize: 40 });
+          let files = await listDriveFilesInFolder(folderId, { mimeContains: "video/", pageSize: 100, maxTotal: 300 });
+          const extra = await listDriveFilesInFolder(folderId, { pageSize: 100, maxTotal: 300 });
           const seen = new Set(files.map(f => f.id));
           extra.forEach(f => {
             if (!seen.has(f.id) && /\.(mp4|webm|mov|m4v)$/i.test(f.name || "")) files.push(f);
@@ -3505,6 +3546,7 @@
       if (activeMatch && (!packageMatchId || activeMatch.id === packageMatchId)) {
         activeMatch.videoFileName = videoFileName;
       }
+      try { applyVideoFilenameToScoutForm(file.name); } catch (e2) {}
       try { persist(); } catch (e) {}
       render();
       if (!opts.silent) toast("Video loaded for Scout review.", "success", 3500);
@@ -5745,10 +5787,11 @@
 
     function renderScoutAthleteSelectHtml() {
       const season = getActiveSeason();
+      const activeRoster = (season.roster || []).filter(w => !w.archived && !w.quit);
       return `
         <select class="select" style="margin:0 0 0 6px; width:auto; min-width:210px; max-width:330px; font-size:12px; font-weight:700;"
-          onchange="setActiveWrestler(this.value)" title="Athlete under review">
-          ${(season.roster || []).map(w =>
+          onchange="setActiveWrestler(this.value)" title="Active athletes only (not Quit / Archived)">
+          ${activeRoster.map(w =>
             `<option value="${swEsc(w.id)}" ${w.id === store.activeWrestlerId ? "selected" : ""}>${swEsc(w.name)} — ${swEsc(w.weightClass)} lbs (${swEsc(w.level)})</option>`
           ).join("")}
         </select>`;
@@ -6225,6 +6268,79 @@
       }
     }
 
+
+    /**
+     * Parse a local video filename and auto-fill Scout match form:
+     * athlete select + custom opponent when names appear in the file.
+     * Examples: "Smith_vs_Jones.mp4", "John Smith vs Mike Jones dual.mp4"
+     */
+    function applyVideoFilenameToScoutForm(fileName) {
+      try {
+        const season = getActiveSeason();
+        if (!season || !Array.isArray(season.roster)) return;
+        const base = String(fileName || "")
+          .replace(/\.[a-z0-9]+$/i, "")
+          .replace(/[_\-]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!base) return;
+        const lower = base.toLowerCase();
+        const activeRoster = season.roster.filter(w => !w.archived && !w.quit);
+        // Prefer longest name match so "Alex Smith" beats "Smith"
+        const ranked = activeRoster
+          .map(w => ({ w, n: String(w.name || "").trim() }))
+          .filter(x => x.n.length >= 2)
+          .sort((a, b) => b.n.length - a.n.length);
+        let matchedW = null;
+        for (const { w, n } of ranked) {
+          if (lower.indexOf(n.toLowerCase()) >= 0) { matchedW = w; break; }
+        }
+        if (matchedW && matchedW.id !== store.activeWrestlerId) {
+          try { setActiveWrestler(matchedW.id); } catch (e) {
+            store.activeWrestlerId = matchedW.id;
+          }
+        }
+        // Opponent: after vs / v / against
+        let opp = "";
+        const vsMatch = base.match(/\b(?:vs\.?|v\.|versus|against)\s+(.+)$/i);
+        if (vsMatch) {
+          opp = vsMatch[1].replace(/\b(dual|tournament|finals?|quarters?|semis?|champ|varsity|jv|\d{4}|\d{1,2}[-\/]\d{1,2}).*$/i, "").trim();
+          // If left side was opponent and our wrestler is on the right, swap
+          if (matchedW) {
+            const before = base.split(/\b(?:vs\.?|v\.|versus|against)\b/i)[0] || "";
+            if (before.toLowerCase().indexOf(matchedW.name.toLowerCase()) < 0 &&
+                (vsMatch[1] || "").toLowerCase().indexOf(matchedW.name.toLowerCase()) >= 0) {
+              opp = before.trim();
+            }
+          }
+        }
+        // Strip matched wrestler name remnants from opp
+        if (matchedW && opp) {
+          opp = opp.replace(new RegExp(matchedW.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), "").trim();
+        }
+        opp = opp.replace(/\s+/g, " ").replace(/^[\s\-_]+|[\s\-_]+$/g, "");
+        if (opp && opp.length >= 2) {
+          const imp = document.getElementById("imp-opp");
+          if (imp) imp.value = opp;
+          const logOpp = document.getElementById("log-opponent");
+          if (logOpp) logOpp.value = opp;
+        }
+        if (matchedW || opp) {
+          try {
+            toast(
+              "Video matched" +
+              (matchedW ? (": " + matchedW.name) : "") +
+              (opp ? (" vs " + opp) : ""),
+              "info",
+              4000
+            );
+          } catch (e) {}
+        }
+      } catch (e) {
+        console.warn("applyVideoFilenameToScoutForm", e);
+      }
+    }
+
     function handleSharedVideoFile(e) {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -6235,6 +6351,7 @@
         revokeVideoBlobUrl();
         videoBlobUrl = URL.createObjectURL(file);
         youtubeVideoId = null;
+        try { applyVideoFilenameToScoutForm(file.name); } catch (e2) {}
         render();
       } catch (err) {
         revokeVideoBlobUrl();
@@ -7204,7 +7321,7 @@ function pauseVideoAndGetTime() {
       "scout_video": "Load footage three ways: upload a local video file, paste a YouTube URL, or import a scored match from the MatScorer phone app as JSON and/or load the match video independently. With video loaded, every event you tag gets stamped against the playhead, which is what makes clip review and AI training possible.",
       "license_trial": "The app runs on a 90-day trial from first launch. When online, the trial start is stored in Supabase (device id + Google email when connected) so clearing browser data cannot reset the clock for the same account. After expiry, scoring and roster edits lock until you enter a paid activation key verified via Supabase.",
       "calendar_day": "Take attendance, schedule an event, or leave a note for this date. Every wrestler starts unmarked \u2014 use Mark All Present for a normal practice and then adjust exceptions, which is far faster than marking individually. Lates are weighted, not free: on the Admin page you set how many lates equal one absence, so if that is set to 3, three lates subtract the same from an athlete's rate as a single absence, and a late is never double-counted as an absence. Setting it to 0 leaves lates out of the rate entirely while still recording them. Whether Excused absences count against the rate is also an Admin setting.",
-      "sheet_varsity_dual": "Each row is one match. Click anywhere on a row to open its full Match Log \u2014 that is where you review every scored action and delete a match outright if it was scored on the wrong athlete or needs to be rescored from scratch. Click directly on the result text to edit a time without opening the log: pin times and technical fall times are both editable that way. Team points are calculated from the result and roll up into the dual score automatically, so correcting a result here corrects the team score too."
+      "sheet_varsity_dual": "Use the gold Mode toggle (Edit Entry vs Match Log) so every row click does one clear action. Edit Entry opens names and quick stats; Match Log opens the full scored-action log \u2014 that is where you review every scored action and delete a match outright if it was scored on the wrong athlete or needs to be rescored from scratch. Click directly on the result text to edit a time without opening the log: pin times and technical fall times are both editable that way. Team points are calculated from the result and roll up into the dual score automatically, so correcting a result here corrects the team score too."
     };
 
     function showHelp(topicKey) {
@@ -10489,6 +10606,30 @@ function pauseVideoAndGetTime() {
       return (season.matches || []).find(m => m.id === matchId) || null;
     }
 
+
+    /** Official match-clock fall time (not video playhead). */
+    function getOfficialFallTime(pinEv, match) {
+      if (pinEv && pinEv.fallTime) return String(pinEv.fallTime);
+      if (match && match.fallTime) return String(match.fallTime);
+      return "";
+    }
+
+    function setOfficialFallTime(matchId, val) {
+      const v = normalizeClockTime(val) || String(val || "").trim();
+      if (activeMatch && activeMatch.id === matchId) {
+        activeMatch.fallTime = v;
+        const pinEv = (activeMatch.events || []).find(e => isPinLikeEvent(e));
+        if (pinEv) pinEv.fallTime = v;
+        // do NOT overwrite pinEv.timestamp (video position)
+      }
+      const season = getActiveSeason();
+      if (!season) return;
+      const m = (season.matches || []).find(x => x.id === matchId);
+      if (m) m.fallTime = v;
+      const pinEv = (season.events || []).find(e => e.matchId === matchId && isPinLikeEvent(e));
+      if (pinEv) pinEv.fallTime = v;
+    }
+
     function openMatchTimePrompt(kind, matchId, value, context) {
       matchTimePrompt = { kind, matchId, value: normalizeClockTime(value) || "", context: context || "" };
       renderModal();
@@ -10503,13 +10644,19 @@ function pauseVideoAndGetTime() {
       const { kind, matchId } = matchTimePrompt;
       const val = normalizeClockTime(matchTimePrompt.value);
       if (kind === "pin") {
+        // Official match-clock fall time — separate from video timestamp on the event
+        setOfficialFallTime(matchId, val);
+        const season = getActiveSeason();
         const pool = (activeMatch && activeMatch.id === matchId)
-          ? activeMatch.events
-          : getActiveSeason().events.filter(e => e.matchId === matchId);
-        const pinEv = pool.find(e => isPinLikeEvent(e));
-        if (pinEv) pinEv.timestamp = val;
-        else if (!activeMatch || activeMatch.id !== matchId) ensurePinEventForMatch(matchId, val);
+          ? (activeMatch.events || [])
+          : ((season && season.events) || []).filter(e => e.matchId === matchId);
+        let pinEv = pool.find(e => isPinLikeEvent(e));
+        if (!pinEv && (!activeMatch || activeMatch.id !== matchId)) {
+          pinEv = ensurePinEventForMatch(matchId, val);
+        }
+        if (pinEv) pinEv.fallTime = val;
       } else {
+        // Official TF stop time on the match — event.timestamp stays as video time
         if (activeMatch && activeMatch.id === matchId) activeMatch.techTime = val;
         const m = findSeasonMatch(matchId);
         if (m) m.techTime = val;
@@ -10530,8 +10677,8 @@ function pauseVideoAndGetTime() {
       const isPin = p.kind === "pin";
       const title = isPin ? "Record Fall Time" : "Record Technical Fall Time";
       const blurb = isPin
-        ? "Enter the clock time the fall was awarded. This is what prints on the bout sheet and is what officials record."
-        : "The score margin has reached the technical superiority margin. Enter the clock time the match was stopped.";
+        ? "Enter the official match-clock fall time (period clock), not the video playhead. Downtime is recorded separately — this is what prints on the bout sheet."
+        : "Technical superiority reached. Enter the official match-clock time the bout was stopped (not the video playhead).";
       return `
         <div class="modal-overlay" style="z-index:1350;" onclick="if(event.target===this) closeMatchTimePrompt()">
           <div class="modal-box" style="max-width:380px;" onclick="event.stopPropagation()">
@@ -10553,12 +10700,11 @@ function pauseVideoAndGetTime() {
     /** Fires after an event is logged: pin always asks, tech asks once per match. */
     function checkTerminalTimePrompts(newEv) {
       if (!activeMatch) return;
-      const videoClock = (typeof getVideoCurrentTimeSec === "function" && typeof formatTimestampFromSeconds === "function")
-        ? formatTimestampFromSeconds(getVideoCurrentTimeSec())
-        : "";
+      // Video playhead stays on event.timestamp; prompts ask for official match-clock times only
       if (isPinLikeEvent(newEv) && newEv.outcome === "success") {
         const who = newEv.direction === "offense" ? "Fall scored by our wrestler" : "Fall scored against our wrestler";
-        openMatchTimePrompt("pin", activeMatch.id, newEv.timestamp || videoClock || "", who);
+        const existing = getOfficialFallTime(newEv, activeMatch);
+        openMatchTimePrompt("pin", activeMatch.id, existing || "", who);
         return;
       }
       if (techPromptShownFor === activeMatch.id) return;
@@ -10571,8 +10717,7 @@ function pauseVideoAndGetTime() {
       } catch (e) { return; }
       if (!techMargin || margin < techMargin) return;
       techPromptShownFor = activeMatch.id;
-      const techPrefill = newEv.timestamp || videoClock || "";
-      openMatchTimePrompt("tech", activeMatch.id, techPrefill,
+      openMatchTimePrompt("tech", activeMatch.id, activeMatch.techTime || "",
         `${margin}-point margin — ${techMargin} required`);
     }
 
@@ -12012,9 +12157,10 @@ async function testClipServerConnection() {
 
     function promptEditFallTime(matchId) {
       const season = getActiveSeason();
-      const pinEv = season.events.find(e => e.matchId === matchId && isPinLikeEvent(e));
-      const currentTs = pinEv ? pinEv.timestamp || "00:00" : "00:00";
-      openMatchTimePrompt("pin", matchId, currentTs, "Fall time");
+      const pinEv = (season.events || []).find(e => e.matchId === matchId && isPinLikeEvent(e));
+      const m = (season.matches || []).find(x => x.id === matchId);
+      const currentTs = getOfficialFallTime(pinEv, m) || "";
+      openMatchTimePrompt("pin", matchId, currentTs, "Official fall time");
     }
 
     /** Creates a pin event if one is missing, so an edited fall time always sticks. */
@@ -12154,9 +12300,9 @@ async function testClipServerConnection() {
                   else resultStr = "TIE";
 
                   if (r.method === "pin" && r.result === "win") {
-                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pin (${swEsc(pinEv.timestamp || '0:00')}) ✎</span>`;
+                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pin (${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
                   } else if (r.method === "pin" && r.result === "loss") {
-                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pinned (${swEsc(pinEv.timestamp || '0:00')}) ✎</span>`;
+                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pinned (${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
                   } else if (r.method === "dq") {
                     outcomeDisplay = "DQ";
                   } else if (r.method === "forfeit") {
@@ -12170,7 +12316,7 @@ async function testClipServerConnection() {
                   }
 
                   return `
-                    <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
+                    <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
                       <td>${swEsc(m.date) || (bout ? swEsc(bout.date) : '—')}</td>
                       <td>${bout ? `${swEsc(bout.opponentTeam)} [${swEsc(bout.type)}]` : 'Individual Bout'}</td>
                       <td><strong>${swEsc(m.opponent)}</strong></td>
@@ -12226,46 +12372,19 @@ async function testClipServerConnection() {
       const varsityRowsHtml = currentWeights.map(weight => {
         const matchesAtWeight = varsityMatches.filter(m => String(m.assignedWeight || "") === String(weight));
         if (matchesAtWeight.length === 0) {
-          const boutDiv = (activeBout && activeBout.division) || "Boys";
-          // Placeholder match with intentionally cleared names still "owns" this weight
-          const blankMatch = (season.matches || []).find(m =>
-            m.boutId === store.activeBoutId &&
-            String(m.assignedWeight || m.weightClass || "") === String(weight) &&
-            (m.sheetHomeBlank || m.sheetOppBlank || (!m.wrestlerId && !(m.wrestlerName || "").trim()))
-          );
-          const ourW = blankMatch && (blankMatch.sheetHomeBlank || !(blankMatch.wrestlerName || "").trim())
-            ? null
-            : season.roster.find(w => String(w.weightClass) === String(weight) && (w.level === "Varsity" || !w.level || /varsity|starting/i.test(String(w.level||""))) && (w.division || "Boys") === boutDiv);
-          const oppW = blankMatch && (blankMatch.sheetOppBlank || !(blankMatch.opponent || blankMatch.opponentName || "").trim())
-            ? null
-            : (activeBout && activeBout.opponentRoster ? activeBout.opponentRoster.find(o => String(o.weightClass) === String(weight)) : null);
-          // Auto forfeit scoring when a side has no athlete at this weight (Varsity duals)
-          let autoResult = "—";
-          let autoOur = 0, autoOpp = 0;
-          if (!ourW && !oppW) {
-            autoResult = "DOUBLE FORFEIT";
-            autoOur = 0; autoOpp = 0;
-          } else if (!ourW && oppW) {
-            autoResult = "LOSS (Forfeit)";
-            autoOur = 0; autoOpp = 6;
-          } else if (ourW && !oppW) {
-            autoResult = "WIN (Forfeit)";
-            autoOur = 6; autoOpp = 0;
-          }
-          // both present but no match logged yet → leave unscored dashes
-          if (autoResult !== "—") {
-            teamScoreOur += autoOur;
-            teamScoreOpp += autoOpp;
-          }
+          // Do not auto-fill roster names or forfeits — coach enters names/results manually
+          const rowClick = (boutSheetClickMode === "log")
+            ? ""
+            : `onclick="openBoutSheetNameEditor('','${swJs(weight)}','our')"`;
           return `
-            <tr>
+            <tr style="cursor:pointer;" title="${boutSheetClickMode === "log" ? "No match logged yet" : "Click to enter names / scores"}" ${rowClick}>
               <td><strong>${swEsc(weight)}</strong></td>
-              <td style="cursor:pointer;" title="Click to edit name" onclick="openBoutSheetNameEditor('','${swJs(weight)}','our')">${ourW ? `${swEsc(ourW.name)}` : 'FORFEIT'}</td>
-              <td style="cursor:pointer;" title="Click to edit name" onclick="openBoutSheetNameEditor('','${swJs(weight)}','opp')">${oppW ? `${swEsc(oppW.name)}` : 'FORFEIT'}</td>
+              <td style="color:var(--muted);">—</td>
+              <td style="color:var(--muted);">—</td>
               <td>Varsity</td>
-              <td style="font-weight:700; color:${autoResult.includes('WIN') ? 'var(--green)' : autoResult.includes('LOSS') ? 'var(--red)' : 'var(--muted)'};">${swEsc(autoResult)}</td>
-              <td style="font-family:monospace; color:var(--green); font-weight:700;">${autoResult === "—" ? "—" : swEsc(autoOur)}</td>
-              <td style="font-family:monospace; color:var(--red); font-weight:700;">${autoResult === "—" ? "—" : swEsc(autoOpp)}</td>
+              <td style="color:var(--muted);">—</td>
+              <td style="color:var(--muted);">—</td>
+              <td style="color:var(--muted);">—</td>
             </tr>
           `;
         }
@@ -12282,9 +12401,9 @@ async function testClipServerConnection() {
           teamScoreOpp += teamPtsOpp;
 
           if (r.method === "pin" && r.result === "win") {
-            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc(pinEv.timestamp || '0:00')}) ✎</span>`;
+            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
           } else if (r.method === "pin" && r.result === "loss") {
-            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc(pinEv.timestamp || '0:00')}) ✎</span>`;
+            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
           } else if (r.method === "dq" && r.result === "win") {
             resultStr = `WIN (DQ)`;
           } else if (r.method === "dq" && r.result === "loss") {
@@ -12308,10 +12427,10 @@ async function testClipServerConnection() {
           }
 
           return `
-            <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
+            <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
               <td><strong>${swEsc(m.assignedWeight)}</strong> ${m.isBumped ? '<span style="color:var(--gold); font-size:9px;">[↑ Bumped]</span>' : ''}</td>
-              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
-              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
+              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : '<span style="color:var(--muted);">—</span>')}</td>
+              <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : '<span style="color:var(--muted);">—</span>'}</td>
               <td>Varsity</td>
               <td style="font-weight:700; color:${resultStr.includes('WIN') ? 'var(--green)' : 'var(--red)'};" onclick="event.stopPropagation();">${resultStr}</td>
               <td style="font-family:monospace; color:var(--green); font-weight:700;">${swEsc(teamPtsOur || '—')}</td>
@@ -12328,9 +12447,9 @@ async function testClipServerConnection() {
         const pinEv = r.pinEv;
         let resultStr = "—";
         if (r.method === "pin" && r.result === "win") {
-          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc(pinEv.timestamp || '0:00')}) ✎</span>`;
+          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
         } else if (r.method === "pin" && r.result === "loss") {
-          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc(pinEv.timestamp || '0:00')}) ✎</span>`;
+          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
         } else if (r.method === "dq" && r.result === "win") {
           resultStr = `WIN (DQ)`;
         } else if (r.method === "dq" && r.result === "loss") {
@@ -12354,10 +12473,10 @@ async function testClipServerConnection() {
         }
 
         return `
-          <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
+          <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
             <td><strong>${swEsc(m.assignedWeight)}</strong></td>
-            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : 'FORFEIT')}</td>
-            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : 'FORFEIT'}</td>
+            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : '<span style="color:var(--muted);">—</span>')}</td>
+            <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); openBoutSheetNameEditor('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : '<span style="color:var(--muted);">—</span>'}</td>
             <td>${swEsc(m.level)}</td>
             <td style="font-weight:700; color:${resultStr.includes('WIN') ? 'var(--green)' : 'var(--red)'};" onclick="event.stopPropagation();">${resultStr}</td>
             <td style="color:var(--muted); font-size:10px;">(0 Exh)</td>
@@ -12374,6 +12493,11 @@ async function testClipServerConnection() {
               <div style="font-size:11px; color:var(--muted);">${swEsc(season.name)} · ${activeBout ? `${swEsc(activeBout.date)} [${swEsc(activeBout.type)}] vs ${swEsc(activeBout.opponentTeam)} (${swEsc(activeBout.division)})` : 'All Season Events'}</div>
             </div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn" style="padding:8px 14px; font-size:12px; min-height:34px; font-weight:800; background:var(--gold); color:var(--mat); border:2px solid #e0b85a; box-shadow:0 0 0 1px var(--goldDim);"
+                onclick="boutSheetClickMode = (boutSheetClickMode === 'edit' ? 'log' : 'edit'); render();"
+                title="Toggle what a row click does: Edit Entry (names/scores) or Match Log">
+                ${boutSheetClickMode === 'edit' ? 'Mode: Edit Entry' : 'Mode: Match Log'}
+              </button>
               <button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="quickScoreFromMatScorer()" title="Import MatScorer JSON results into this event">MatScorer Quick Score</button>
               <button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="openExpandedBoutSheet()">Expanded Bout Sheet</button>
               ${activeBout && store.activeBoutId && store.activeBoutId !== "all" ? (
@@ -12435,6 +12559,15 @@ async function testClipServerConnection() {
 
     
     
+    function boutSheetRowClick(matchId, weight) {
+      if (boutSheetClickMode === "log") {
+        if (matchId) openMatchLog(matchId);
+        else toast("No match logged at this weight yet. Switch to Edit Entry to add names/scores.", "info", 4000);
+        return;
+      }
+      openBoutSheetNameEditor(matchId || "", weight || "", "our");
+    }
+
     function openBoutSheetNameEditor(matchId, weight, side) {
       // Opens SW modal for names + basic stats (works before/after Scout scoring)
       if (typeof guardSeasonLocked === "function" && guardSeasonLocked("editing bout sheet")) return;
@@ -12679,37 +12812,24 @@ async function testClipServerConnection() {
           m.boutId === bout.id && String(m.assignedWeight || "") === String(weight)
         ) || null;
       }
-      // Only fall back to roster-by-weight when no match record exists yet.
-      // Once a match exists, empty names must stick (clearing name = forfeit / blank).
+      // Do NOT auto-fill roster names into empty weight classes — coach enters names manually.
+      // Once a match exists, empty names stick (clearing name = intentional blank / forfeit).
       let ourW = null;
       if (match && match.wrestlerId) {
         ourW = (season.roster || []).find(w => w.id === match.wrestlerId) || null;
-      } else if (!match) {
-        ourW = (season.roster || []).find(w =>
-            String(w.weightClass) === String(weight) &&
-            (w.level || "Varsity") === "Varsity" &&
-            (w.division || "Boys") === (bout.division === "Girls" ? "Girls" : (bout.division === "Both" ? (w.division || "Boys") : "Boys"))
-          ) || null;
       }
-      const oppFromRoster = (bout.opponentRoster || []).find(o => String(o.weightClass) === String(weight));
       let ourName = "";
       if (match) {
         if (match.sheetHomeBlank) ourName = "";
         else if (match.wrestlerId) ourName = (ourW && ourW.name) || match.wrestlerName || "";
         else ourName = match.wrestlerName ? String(match.wrestlerName) : "";
-      } else {
-        ourName = (ourW && ourW.name) || "";
       }
       let oppName = "";
       if (match) {
         if (match.sheetOppBlank) oppName = "";
         else if (Object.prototype.hasOwnProperty.call(match, "opponent") || match.opponentName != null) {
           oppName = String(match.opponent || match.opponentName || "");
-        } else {
-          oppName = (oppFromRoster && oppFromRoster.name) || "";
         }
-      } else {
-        oppName = (oppFromRoster && oppFromRoster.name) || "";
       }
       const events = (match && match.events) ? match.events.slice() : [];
       const r = typeof classifyMatchResult === "function" ? classifyMatchResult(events) : { ourP: 0, oppP: 0, result: "—", method: "" };
@@ -12747,14 +12867,14 @@ async function testClipServerConnection() {
               <div>
                 <label class="fld-label">Home / Our athlete</label>
                 <div style="display:flex; gap:6px; align-items:center;">
-                  <input id="bse-our-name" class="input" style="margin-bottom:0; flex:1;" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler (blank = FORFEIT)" />
+                  <input id="bse-our-name" class="input" style="margin-bottom:0; flex:1;" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler (leave blank if none)" />
                   <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk); white-space:nowrap;" onclick="document.getElementById('bse-our-name').value='';" title="Clear home name (forfeit)">Clear</button>
                 </div>
               </div>
               <div>
                 <label class="fld-label">Opponent athlete</label>
                 <div style="display:flex; gap:6px; align-items:center;">
-                  <input id="bse-opp-name" class="input" style="margin-bottom:0; flex:1;" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent (blank = FORFEIT)" />
+                  <input id="bse-opp-name" class="input" style="margin-bottom:0; flex:1;" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent (leave blank if none)" />
                   <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk); white-space:nowrap;" onclick="document.getElementById('bse-opp-name').value='';" title="Clear opponent name (forfeit)">Clear</button>
                 </div>
               </div>
@@ -13223,10 +13343,10 @@ async function testClipServerConnection() {
             const pinEv = r.pinEv;
 
             if (r.method === "pin" && r.result === "win") {
-              fallTime = (pinEv && pinEv.timestamp) || "FALL";
+              fallTime = (pinEv && (getOfficialFallTime(pinEv, m) || pinEv.fallTime)) || "FALL";
               matchScore = "FALL";
             } else if (r.method === "pin" && r.result === "loss") {
-              fallTime = (pinEv && pinEv.timestamp) || "DEF FALL";
+              fallTime = (pinEv && (getOfficialFallTime(pinEv, m) || pinEv.fallTime)) || "DEF FALL";
               matchScore = "FALL";
             } else if (r.method === "forfeit" || r.method === "dq") {
               fallTime = r.method === "dq" ? "DQ" : "FORF";
@@ -13252,7 +13372,7 @@ async function testClipServerConnection() {
             }
 
             return `
-          <tr style="cursor:pointer;" title="View match log" onclick="openMatchLog('${swJs(m.id)}')">
+          <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
             <td style="text-align:center; font-weight:800;">${swEsc(weight)}</td>
             <td>
               <strong>Home:</strong> ${ourW ? swEsc(ourW.name) : 'Unknown'}
@@ -16609,7 +16729,7 @@ function computeRawStatsBundle(wrestlerId) {
 
     /* ADMIN TAB */
     let draggedMove = null;
-
+    let draggedMod = null; // { kind: 'tie'|'finish'|'ride', idx }
 
     
     function isAdminSectionHidden(key) {
@@ -18580,10 +18700,11 @@ const aiBody = `
             <input id="adm-tie-name" class="input" style="margin-bottom:0;" placeholder="e.g. Underhook, Collar Tie" />
             <button class="btn btn-gold" onclick="adminAddTie()">Add Modifier</button>
           </div>
+          <p style="font-size:10px; color:var(--muted); margin:0 0 6px 0;">Drag ☰ to reorder (same as moves).</p>
           <div class="grid-3">
-            ${taxonomy.TIE_MODIFIERS.map(tie => `
-              <div class="item-row">
-                <span>${swEsc(tie)}${(modifierStyleTags[tie] && modifierStyleTags[tie].length) ? ' <span style="font-size:9px; color:var(--muted);">[' + modifierStyleTags[tie].join("/") + ']</span>' : ''}</span>
+            ${taxonomy.TIE_MODIFIERS.map((tie, idx) => `
+              <div class="item-row draggable-item" draggable="true" ondragstart="dragStartMod(event, 'tie', ${idx})" ondragover="event.preventDefault()" ondrop="dropMod(event, 'tie', ${idx})">
+                <span>☰ ${swEsc(tie)}${(modifierStyleTags[tie] && modifierStyleTags[tie].length) ? ' <span style="font-size:9px; color:var(--muted);">[' + modifierStyleTags[tie].join("/") + ']</span>' : ''}</span>
                 <button class="btn btn-red" style="padding:2px 6px; font-size:10px;" onclick="adminDeleteTie(${jsStr(tie)})">✕</button>
               </div>
             `).join('')}
@@ -18596,10 +18717,11 @@ const aiBody = `
             <input id="adm-finish-name" class="input" style="margin-bottom:0;" placeholder="e.g. Inside Trip, Sprawl" />
             <button class="btn btn-gold" onclick="adminAddFinish()">Add Finish</button>
           </div>
+          <p style="font-size:10px; color:var(--muted); margin:0 0 6px 0;">Drag ☰ to reorder (same as moves).</p>
           <div class="grid-3">
-            ${(taxonomy.FINISH_MODIFIERS || DEFAULT_TAXONOMY.FINISH_MODIFIERS).map(fin => `
-              <div class="item-row">
-                <span>${swEsc(fin)}${(modifierStyleTags[fin] && modifierStyleTags[fin].length) ? ' <span style="font-size:9px; color:var(--muted);">[' + modifierStyleTags[fin].join("/") + ']</span>' : ''}</span>
+            ${(taxonomy.FINISH_MODIFIERS || DEFAULT_TAXONOMY.FINISH_MODIFIERS).map((fin, idx) => `
+              <div class="item-row draggable-item" draggable="true" ondragstart="dragStartMod(event, 'finish', ${idx})" ondragover="event.preventDefault()" ondrop="dropMod(event, 'finish', ${idx})">
+                <span>☰ ${swEsc(fin)}${(modifierStyleTags[fin] && modifierStyleTags[fin].length) ? ' <span style="font-size:9px; color:var(--muted);">[' + modifierStyleTags[fin].join("/") + ']</span>' : ''}</span>
                 <button class="btn btn-red" style="padding:2px 6px; font-size:10px;" onclick="adminDeleteFinish('${swJs(fin)}')">✕</button>
               </div>
             `).join('')}
@@ -18612,10 +18734,11 @@ const aiBody = `
             <input id="adm-ride-name" class="input" style="margin-bottom:0;" placeholder="e.g. Cross Body, Iowa, Claw" />
             <button class="btn btn-gold" onclick="adminAddRide()">Add Ride</button>
           </div>
+          <p style="font-size:10px; color:var(--muted); margin:0 0 6px 0;">Drag ☰ to reorder (same as moves).</p>
           <div class="grid-3">
-            ${(taxonomy.RIDE_MODIFIERS || DEFAULT_TAXONOMY.RIDE_MODIFIERS).map(ride => `
-              <div class="item-row">
-                <span>${swEsc(ride)}${(modifierStyleTags[ride] && modifierStyleTags[ride].length) ? ' <span style="font-size:9px; color:var(--muted);">[' + modifierStyleTags[ride].join("/") + ']</span>' : ''}</span>
+            ${(taxonomy.RIDE_MODIFIERS || DEFAULT_TAXONOMY.RIDE_MODIFIERS).map((ride, idx) => `
+              <div class="item-row draggable-item" draggable="true" ondragstart="dragStartMod(event, 'ride', ${idx})" ondragover="event.preventDefault()" ondrop="dropMod(event, 'ride', ${idx})">
+                <span>☰ ${swEsc(ride)}${(modifierStyleTags[ride] && modifierStyleTags[ride].length) ? ' <span style="font-size:9px; color:var(--muted);">[' + modifierStyleTags[ride].join("/") + ']</span>' : ''}</span>
                 <button class="btn btn-red" style="padding:2px 6px; font-size:10px;" onclick="adminDeleteRide('${swJs(ride)}')">✕</button>
               </div>
             `).join('')}
@@ -18878,6 +19001,30 @@ const aiBody = `
       const item = list.splice(draggedMove.idx, 1)[0];
       list.splice(targetIdx, 0, item);
       draggedMove = null;
+      persist();
+      render();
+    }
+
+    function dragStartMod(e, kind, idx) {
+      draggedMod = { kind, idx };
+    }
+
+    function dropMod(e, targetKind, targetIdx) {
+      e.preventDefault();
+      if (!draggedMod || draggedMod.kind !== targetKind) return;
+      let list = null;
+      if (targetKind === "tie") list = taxonomy.TIE_MODIFIERS;
+      else if (targetKind === "finish") list = taxonomy.FINISH_MODIFIERS;
+      else if (targetKind === "ride") list = taxonomy.RIDE_MODIFIERS;
+      if (!Array.isArray(list)) return;
+      const from = draggedMod.idx;
+      if (from < 0 || from >= list.length || targetIdx < 0 || targetIdx >= list.length) {
+        draggedMod = null;
+        return;
+      }
+      const item = list.splice(from, 1)[0];
+      list.splice(targetIdx, 0, item);
+      draggedMod = null;
       persist();
       render();
     }
@@ -20290,7 +20437,7 @@ const aiBody = `
           const r = classifyMatchResult(evs);
           const pinEv = r.pinEv;
           let resultLabel = r.result === "win" ? "WIN" : r.result === "loss" ? "LOSS" : "TIE";
-          if (r.method === "pin") resultLabel += pinEv ? ` (Pin ${pinEv.timestamp || "0:00"})` : " (Pin)";
+          if (r.method === "pin") resultLabel += pinEv ? ` (Pin ${(getOfficialFallTime(pinEv, m) || pinEv.fallTime || "—")})` : " (Pin)";
           else if (r.method === "forfeit") resultLabel += " (Forfeit)";
           else if (r.method === "tech") resultLabel += ` TF ${r.ourP}-${r.oppP}`;
           else if (r.method === "major") resultLabel += ` MD ${r.ourP}-${r.oppP}`;
@@ -20317,7 +20464,7 @@ const aiBody = `
                 </div>
 
                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
-                  ${pinEv ? `<button class="btn btn-gold" style="font-size:11px;" onclick="promptEditFallTime('${swJs(match.id)}')">Edit Pin Time (${swEsc(pinEv.timestamp || "0:00")})</button>` : ""}
+                  ${pinEv ? `<button class="btn btn-gold" style="font-size:11px;" onclick="promptEditFallTime('${swJs(match.id)}')">Edit Pin Time (${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || "—"))})</button>` : ""}
                   ${(bout && bout.finalized)
                     ? `<button class="btn btn-red" style="font-size:11px; opacity:0.45; cursor:not-allowed;" disabled title="Event is finalized — reopen the dual to delete matches">Delete Match (Locked)</button>`
                     : `<button class="btn btn-red" style="font-size:11px;" onclick="deleteMatch('${swJs(match.id)}')">Delete Match</button>`}
@@ -23395,7 +23542,7 @@ function swFolderLabel(purpose) {
 
       let subs = [];
       try {
-        subs = await listDriveSubfolders(rootId, 50);
+        subs = await listDriveSubfolders(rootId, 100);
       } catch (e) {
         console.warn("listDriveSubfolders", e);
         subs = [];
@@ -23404,7 +23551,7 @@ function swFolderLabel(purpose) {
       // Also try listing without mime filter in case folder mime differs
       if (!subs.length) {
         try {
-          const all = await listDriveFilesInFolder(rootId, { pageSize: 50 });
+          const all = await listDriveFilesInFolder(rootId, { pageSize: 100, maxTotal: 200 });
           subs = all.filter(f => (f.mimeType || "") === "application/vnd.google-apps.folder");
         } catch (e) {}
       }
@@ -23478,13 +23625,26 @@ function swFolderLabel(purpose) {
       if (opts.mimeContains) q += " and mimeType contains '" + opts.mimeContains + "'";
       if (opts.nameContains) q += " and name contains '" + String(opts.nameContains).replace(/'/g, "\\'") + "'";
       if (opts.mimeType) q += " and mimeType = '" + opts.mimeType + "'";
-      const res = await driveFetch(
-        "/files?q=" + encodeURIComponent(q) +
-        "&orderBy=modifiedTime desc&pageSize=" + (opts.pageSize || 20) +
-        "&fields=files(id,name,modifiedTime,size,mimeType)"
-      );
-      const data = await res.json();
-      return data.files || [];
+      // Drive returns at most pageSize per request — follow nextPageToken so large folders list fully.
+      const pageSize = Math.min(Math.max(1, opts.pageSize || 100), 1000);
+      const maxTotal = opts.maxTotal != null ? Math.max(1, opts.maxTotal) : 500;
+      const out = [];
+      let pageToken = "";
+      let guard = 0;
+      while (guard++ < 50 && out.length < maxTotal) {
+        let url = "/files?q=" + encodeURIComponent(q) +
+          "&orderBy=modifiedTime desc&pageSize=" + pageSize +
+          "&fields=nextPageToken,files(id,name,modifiedTime,size,mimeType)";
+        if (pageToken) url += "&pageToken=" + encodeURIComponent(pageToken);
+        const res = await driveFetch(url);
+        const data = await res.json();
+        const batch = data.files || [];
+        out.push.apply(out, batch);
+        pageToken = data.nextPageToken || "";
+        if (!pageToken || batch.length === 0) break;
+      }
+      if (out.length > maxTotal) out.length = maxTotal;
+      return out;
     }
     async function downloadDriveFileBlob(fileId, mimeHint) {
       const res = await driveFetch("/files/" + encodeURIComponent(fileId) + "?alt=media");
@@ -23554,9 +23714,9 @@ function swFolderLabel(purpose) {
           listFolderId = resolved.id;
           listFolderName = resolved.name;
         }
-        const files = await listDriveFilesInFolder(listFolderId, { mimeType: "application/json", pageSize: 30 });
+        const files = await listDriveFilesInFolder(listFolderId, { mimeType: "application/json", pageSize: 100, maxTotal: 300 });
         // also allow generic files whose name ends with .json
-        const extra = await listDriveFilesInFolder(listFolderId, { pageSize: 30 });
+        const extra = await listDriveFilesInFolder(listFolderId, { pageSize: 100, maxTotal: 300 });
         const seen = new Set(files.map(f => f.id));
         extra.forEach(f => {
           if (!seen.has(f.id) && /\.json$/i.test(f.name || "")) files.push(f);
@@ -23625,9 +23785,9 @@ function swFolderLabel(purpose) {
           listFolderId = resolved.id;
           listFolderName = resolved.name;
         }
-        const files = await listDriveFilesInFolder(listFolderId, { mimeContains: "video/", pageSize: 25 });
-        // also catch .mp4 etc without video mime
-        const extra = await listDriveFilesInFolder(listFolderId, { pageSize: 25 });
+        const files = await listDriveFilesInFolder(listFolderId, { mimeContains: "video/", pageSize: 100, maxTotal: 300 });
+        // also catch .mp4 etc without video mime (Drive sometimes stores them as application/octet-stream)
+        const extra = await listDriveFilesInFolder(listFolderId, { pageSize: 100, maxTotal: 300 });
         const seen = new Set(files.map(f => f.id));
         extra.forEach(f => {
           if (!seen.has(f.id) && /\.(mp4|webm|mov|m4v)$/i.test(f.name || "")) files.push(f);
