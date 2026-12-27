@@ -1408,8 +1408,17 @@
 
     function isPinLikeEvent(e) {
       if (!e) return false;
-      // Failed pin attempts must not decide the match
-      if (e.outcome && e.outcome !== "success") return false;
+      // Match-deciding falls only:
+      //   Our pin  → direction offense + outcome success
+      //   Opp pin  → direction defense + outcome fail  (we failed; they scored the fall)
+      // Failed attempt by us (offense + fail) is NOT a fall.
+      // Defended pin attempt (defense + success) is NOT a fall.
+      const outcome = String(e.outcome || "success").toLowerCase();
+      const dir = String(e.direction || "offense").toLowerCase();
+      const decisive =
+        (dir === "offense" && outcome === "success") ||
+        (dir === "defense" && (outcome === "fail" || outcome === "failed" || outcome === "miss"));
+      if (!decisive) return false;
       const detail = String(e.detail || "").trim();
       const move = String(e.move || "").trim();
       // Exact labels only — never use includes("Pin") (matches "Pinch Headlock")
@@ -10783,7 +10792,7 @@ function pauseVideoAndGetTime() {
     function checkTerminalTimePrompts(newEv) {
       if (!activeMatch) return;
       // Video playhead stays on event.timestamp; prompts ask for official match-clock times only
-      if (isPinLikeEvent(newEv) && newEv.outcome === "success") {
+      if (isPinLikeEvent(newEv)) {
         const who = newEv.direction === "offense"
           ? "Fall scored by our wrestler"
           : "Fall scored against our wrestler (opponent pin)";
