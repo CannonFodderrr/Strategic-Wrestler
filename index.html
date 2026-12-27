@@ -7109,9 +7109,17 @@ function pauseVideoAndGetTime() {
           const name = (typeof divisionDisplayName === "function") ? divisionDisplayName(div) : String(div || "");
           return name.toLowerCase();
         };
+        // Chronological by event date (then type, then opponent for same-day ties)
+        const boutsByDate = [...(season.bouts || [])].sort((a, b) => {
+          const d = String(a.date || "").localeCompare(String(b.date || ""));
+          if (d) return d;
+          const t = String(a.type || "").localeCompare(String(b.type || ""));
+          if (t) return t;
+          return String(a.opponentTeam || "").localeCompare(String(b.opponentTeam || ""));
+        });
         bSelect.innerHTML = `
           <option value="all" ${store.activeBoutId === 'all' ? 'selected' : ''} style="color:#C23B22;">All Events / Season Total</option>
-          ${season.bouts.map(b => `
+          ${boutsByDate.map(b => `
             <option value="${swEsc(b.id)}" ${b.id === store.activeBoutId ? 'selected' : ''} style="color:${divColor(b.division)};">${swEsc(b.date)} [${swEsc(b.type)}] vs ${swEsc(b.opponentTeam)} (${divLabel(b.division)})${b.finalized ? ' ✓' : ''}</option>
           `).join('')}
         `;
@@ -15548,7 +15556,10 @@ function computeRawStatsBundle(wrestlerId) {
       return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
     }
 
-    /** Per-wrestler Varsity stats for a single season object (all bouts). */
+    /** Per-wrestler Varsity stats for a single season object (all bouts).
+     * Weight-class changes mid-season: ALL counted matches/stats attribute to the
+     * wrestler's current roster weightClass (not each match's assigned weight).
+     */
     function computeRecordBookAthleteStats(season, wrestlerId) {
       if (!season || !wrestlerId) {
         return { wins: 0, losses: 0, ties: 0, td: 0, nf: 0, rev: 0, esc: 0, pins: 0, tech: 0 };
@@ -15558,11 +15569,15 @@ function computeRawStatsBundle(wrestlerId) {
         return { wins: 0, losses: 0, ties: 0, td: 0, nf: 0, rev: 0, esc: 0, pins: 0, tech: 0 };
       }
       const nameKey = recordBookNormalizeName(wrestler && wrestler.name);
+      // Include every Varsity match for this athlete regardless of match weight class.
+      // Bout-sheet / quick-score rows may lack wrestlerId but still carry the name.
       const matches = (season.matches || []).filter(m => {
         if (!isVarsityMatch(m)) return false;
-        if (m.wrestlerId === wrestlerId) return true;
-        // Bout-sheet / quick-score rows sometimes lack wrestlerId but still have the name
-        if (!m.wrestlerId && nameKey && recordBookNormalizeName(m.wrestlerName) === nameKey) return true;
+        if (m.wrestlerId && m.wrestlerId === wrestlerId) return true;
+        if (nameKey && recordBookNormalizeName(m.wrestlerName) === nameKey) {
+          // Prefer id match; also accept name match when id missing or points at same athlete
+          if (!m.wrestlerId) return true;
+        }
         return false;
       });
       let wins = 0, losses = 0, ties = 0, pins = 0, tech = 0;
@@ -15575,9 +15590,15 @@ function computeRawStatsBundle(wrestlerId) {
           ? resolveMatchOutcome(season, m)
           : classifyMatchResult(getEventsForMatch(season, m));
         if (!r || r.result === "unscored") return;
-        matchIds.add(m.id);
+        if (m.id) matchIds.add(m.id);
         const evs = getEventsForMatch(season, m);
-        evs.forEach(e => allMatchEvents.push(e));
+        // Normalize matchId so move counters do not drop events stored only on match.events
+        evs.forEach(e => {
+          if (!e) return;
+          const mid = e.matchId || m.id;
+          if (mid) matchIds.add(mid);
+          allMatchEvents.push(Object.assign({}, e, { matchId: mid }));
+        });
         if (r.result === "win") {
           wins++;
           if (r.method === "pin") pins++;
@@ -15586,18 +15607,24 @@ function computeRawStatsBundle(wrestlerId) {
         else if (r.result === "tie") ties++;
       });
       const countMove = (cat, dir, outcome) => allMatchEvents.filter(e => {
-        if (!e || !matchIds.has(e.matchId)) return false;
+        if (!e) return false;
+        if (e.matchId && matchIds.size && !matchIds.has(e.matchId)) return false;
         if (e.category !== cat) return false;
         if (dir && e.direction !== dir) return false;
         if (outcome && e.outcome !== outcome) return false;
         return true;
       }).length;
       const td = countMove("Takedown", "offense", "success");
-      const nf = allMatchEvents.filter(e =>
-        e && matchIds.has(e.matchId) &&
-        e.category === "Near Fall / Pin" && e.direction === "offense" && e.outcome === "success" &&
-        /nf|near\s*fall/i.test(String(e.move || e.detail || ""))
-      ).length;
+      // Near-fall points only (exclude pin/fall terminal events)
+      const nf = allMatchEvents.filter(e => {
+        if (!e) return false;
+        if (e.matchId && matchIds.size && !matchIds.has(e.matchId)) return false;
+        if (e.category !== "Near Fall / Pin") return false;
+        if (e.direction !== "offense" || e.outcome !== "success") return false;
+        const label = String(e.move || e.detail || "");
+        if (/pin|fall/i.test(label) && !/near\s*fall|\bnf\b|\d\s*[- ]?\s*point/i.test(label)) return false;
+        return /nf|near\s*fall|\d\s*[- ]?\s*point/i.test(label) || /2|3|4|5/.test(label);
+      }).length;
       const rev = countMove("Reversal", "offense", "success");
       const esc = countMove("Escape", "offense", "success");
       return { wins, losses, ties, td, nf, rev, esc, pins, tech };
@@ -15663,6 +15690,8 @@ function computeRawStatsBundle(wrestlerId) {
           const div = (w.division === "Girls") ? "Girls" : "Boys";
           const name = w.name || "Unknown";
           const nameKey = recordBookNormalizeName(name);
+          // Always use roster-assigned weight (not per-match weight) so kids who
+          // bounce weight classes still roll all W-L / move stats into one class.
           const wc = String(w.weightClass || "").trim() || "—";
           const decided = st.wins + st.losses;
           const recordStr = st.ties > 0 ? (st.wins + "-" + st.losses + "-" + st.ties) : (st.wins + "-" + st.losses);
