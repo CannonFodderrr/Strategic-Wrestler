@@ -2417,6 +2417,7 @@
     let leaderboardDivision = "All"; // 'All', 'Boys', 'Girls'
     let leaderboardSide = "offense"; // 'offense' | 'defense'
     let leaderboardExpanded = null; // category key or null
+    let leaderboardPrintScope = "top3"; // 'top3' | 'team' | 'expanded' 
 
     let activeMatch = null;
     let manualDirection = "offense";
@@ -12465,7 +12466,24 @@ async function testClipServerConnection() {
       if (isSeasonScope) {
         const activeW = getActiveWrestler();
         const sortedRoster = [...season.roster].sort((a, b) => (Number(a.weightClass) || 0) - (Number(b.weightClass) || 0));
-        const wrestlerMatches = activeW ? season.matches.filter(m => m.wrestlerId === activeW.id) : [];
+        const wrestlerMatches = activeW
+          ? season.matches
+              .filter(m => m.wrestlerId === activeW.id)
+              .slice()
+              .sort((a, b) => {
+                const ba = (season.bouts || []).find(x => x.id === a.boutId);
+                const bb = (season.bouts || []).find(x => x.id === b.boutId);
+                const da = String((ba && ba.date) || a.date || "");
+                const db = String((bb && bb.date) || b.date || "");
+                if (da !== db) return da.localeCompare(db);
+                const ea = String((ba && (ba.opponentTeam || ba.opponent || ba.name)) || "");
+                const eb = String((bb && (bb.opponentTeam || bb.opponent || bb.name)) || "");
+                if (ea !== eb) return ea.localeCompare(eb, undefined, { sensitivity: "base" });
+                const wa = String(a.assignedWeight || "");
+                const wb = String(b.assignedWeight || "");
+                return wa.localeCompare(wb, undefined, { numeric: true });
+              })
+          : [];
 
         target.innerHTML = `
           <div class="card">
@@ -14395,11 +14413,143 @@ async function testClipServerConnection() {
     }
 
     
+    /**
+     * Collect full-team rows for any leaderboard metric.
+     * metricKey: category name (Takedown, Pins, …) or special key (ShotPct, NeutralProf, RTTotal, …)
+     */
+    function collectLeaderboardMetricRows(metricKey, opts) {
+      opts = opts || {};
+      const season = getActiveSeason();
+      const division = opts.division != null ? opts.division : (leaderboardDivision || "All");
+      const level = opts.level != null ? opts.level : "All";
+      const move = (opts.move == null || opts.move === "" || opts.move === "null") ? null : opts.move;
+      const isOff = opts.isOffense !== false;
+      const dir = isOff ? "offense" : "defense";
+      const countMode = isOff ? "success" : "scored_on";
+      let ascending = !!opts.ascending;
+      const athletes = (season.roster || []).filter(w => {
+        if (w.quit || w.archived) return false;
+        if (division === "Boys" || division === "Girls") {
+          if (w.division !== division) return false;
+        }
+        if (level && level !== "All" && String(w.level || "") !== level) return false;
+        return true;
+      });
+      const rows = [];
+      const key = String(metricKey || "");
+
+      athletes.forEach(w => {
+        let val = null;
+        let displayVal = null;
+
+        if (key === "ShotPct") {
+          const sp = computeShotPercentage(w.id);
+          if (sp.taken >= 2 && sp.pct != null) { val = sp.pct; displayVal = sp.pct + "% (" + sp.success + "/" + sp.taken + ")"; }
+        } else if (key === "FirstTd") {
+          const ft = computeFirstTakedownStats(w.id);
+          if (ft.ourFirst > 0) { val = ft.ourFirst; displayVal = String(ft.ourFirst); }
+        } else if (key === "FirstTdPct") {
+          const ft = computeFirstTakedownStats(w.id);
+          if (ft.contests >= 1) {
+            const pct = Math.round((ft.ourFirst / ft.contests) * 100);
+            val = pct; displayVal = pct + "% (" + ft.ourFirst + "/" + ft.contests + ")";
+          }
+        } else if (key === "FirstTdAgainst") {
+          const ft = computeFirstTakedownStats(w.id);
+          if (ft.oppFirst > 0) { val = ft.oppFirst; displayVal = String(ft.oppFirst); }
+        } else if (key === "FirstTdAgainstPct") {
+          const ft = computeFirstTakedownStats(w.id);
+          if (ft.contests >= 1) {
+            const pct = Math.round((ft.oppFirst / ft.contests) * 100);
+            val = pct; displayVal = pct + "% (" + ft.oppFirst + "/" + ft.contests + ")";
+          }
+        } else if (key === "FastestPin" || key === "FastestPinned") {
+          ascending = true;
+          const best = getFastestOfficialPinForWrestler(w.id, key === "FastestPin" ? "our" : "against");
+          if (best && best.sec != null) { val = best.sec; displayVal = best.clock || String(best.sec); }
+        } else if (key === "NeutralProf" || key === "TopProf" || key === "BottomProf") {
+          const prof = computePositionalProficiency(w.id);
+          const slot = key === "NeutralProf" ? prof.neutral : (key === "TopProf" ? prof.top : prof.bottom);
+          if (slot.opps >= 2) { val = slot.pct; displayVal = formatProfIndex(slot.pct); }
+        } else if (key === "AvgPtsP1" || key === "AvgPtsP2" || key === "AvgPtsP3") {
+          const pp = computeAvgPointsPerPeriod(w.id);
+          if (pp.matchCount > 0) {
+            const v = key === "AvgPtsP1" ? pp.avgP1 : (key === "AvgPtsP2" ? pp.avgP2 : pp.avgP3);
+            if (v > 0) { val = v; displayVal = String(v); }
+          }
+        } else if (key === "AvgAgainstP1" || key === "AvgAgainstP2" || key === "AvgAgainstP3") {
+          const pp = computeAvgPointsPerPeriod(w.id);
+          if (pp.matchCount > 0 && (pp.totalAgainst || 0) > 0) {
+            const v = key === "AvgAgainstP1" ? pp.avgAgainstP1 : (key === "AvgAgainstP2" ? pp.avgAgainstP2 : pp.avgAgainstP3);
+            if (v > 0) { val = v; displayVal = String(v); }
+          }
+        } else if (key === "RTTotal") {
+          const rt = computeRidingTimeStats(w.id);
+          if (rt.totalOurSec > 0) { val = rt.totalOurSec; displayVal = rt.fmt(rt.totalOurSec); }
+        } else if (key === "RTAvgMatch") {
+          const rt = computeRidingTimeStats(w.id);
+          if (rt.totalOurSec > 0 && (rt.avgOurPerMatch || 0) > 0) { val = rt.avgOurPerMatch; displayVal = rt.fmt(rt.avgOurPerMatch); }
+        } else if (key === "RTAvgOpp") {
+          const rt = computeRidingTimeStats(w.id);
+          if ((rt.topOpportunities || 0) > 0 && (rt.avgOurPerOpportunity || 0) > 0) {
+            val = rt.avgOurPerOpportunity; displayVal = rt.fmt(rt.avgOurPerOpportunity) + " (" + rt.topOpportunities + " opp)";
+          }
+        } else if (key === "RTAvgNfPin") {
+          ascending = true;
+          const rt = computeRidingTimeStats(w.id);
+          if ((rt.nfOrPinCount || 0) > 0 && (rt.avgOurPerNfOrPin || 0) > 0) {
+            val = rt.avgOurPerNfOrPin; displayVal = rt.fmt(rt.avgOurPerNfOrPin) + " (" + rt.nfOrPinCount + " NF/Pin)";
+          }
+        } else if (key === "Pins") {
+          const v = countMoveSuccesses(w.id, "Pins", null, dir, countMode);
+          if (v > 0) { val = v; displayVal = String(v); }
+        } else if (key === "Near Fall / Pin") {
+          const v = countMoveSuccesses(w.id, "Near Fall / Pin", move, dir, countMode);
+          if (v > 0) { val = v; displayVal = String(v); }
+        } else {
+          // Standard move category (Takedown, Escape, Reversal, Turns, …)
+          const v = countMoveSuccesses(w.id, key, move, dir, countMode);
+          if (v > 0) { val = v; displayVal = String(v); }
+        }
+
+        if (val != null) {
+          rows.push({
+            name: w.name,
+            level: w.level || "",
+            division: w.division || "",
+            weightClass: w.weightClass || "",
+            val: val,
+            displayVal: displayVal != null ? displayVal : String(val)
+          });
+        }
+      });
+
+      rows.sort((a, b) => ascending ? (a.val - b.val) : (b.val - a.val));
+      return { rows: rows, ascending: ascending };
+    }
+
     function openLeaderboardMoveModal(category, move, isOffense) {
       leaderboardMoveModal = {
-        category, move, isOffense: !!isOffense,
-        division: "All",
-        level: "All"
+        category: category,
+        move: move,
+        isOffense: !!isOffense,
+        division: (typeof leaderboardDivision !== "undefined" ? leaderboardDivision : "All") || "All",
+        level: "All",
+        label: null
+      };
+      activeModal = "leaderboard-move";
+      renderModal();
+    }
+
+    /** Open full ranking modal for any metric card (proficiency, RT, shot %, etc.). */
+    function openLeaderboardMetricModal(metricKey, label, isOffense) {
+      leaderboardMoveModal = {
+        category: metricKey,
+        move: null,
+        isOffense: isOffense !== false,
+        division: (typeof leaderboardDivision !== "undefined" ? leaderboardDivision : "All") || "All",
+        level: "All",
+        label: label || metricKey
       };
       activeModal = "leaderboard-move";
       renderModal();
@@ -14424,20 +14574,13 @@ async function testClipServerConnection() {
       const isOff = m.isOffense;
       const dir = isOff ? "offense" : "defense";
       const countMode = isOff ? "success" : "scored_on";
-      const rows = [];
-      (season.roster || []).forEach(w => {
-        if (m.division === "Boys" || m.division === "Girls") {
-          if (w.division !== m.division) return;
-        }
-        if (m.level && m.level !== "All" && String(w.level || "") !== m.level) return;
-        let val = 0;
-        const moveFilter = (m.move == null || m.move === "" || m.move === "null") ? null : m.move;
-        if (m.category === "Pins") val = countMoveSuccesses(w.id, "Pins", null, dir, countMode);
-        else if (m.category === "Near Fall / Pin") val = countMoveSuccesses(w.id, "Near Fall / Pin", moveFilter, dir, countMode);
-        else val = countMoveSuccesses(w.id, m.category, moveFilter, dir, countMode);
-        if (val > 0) rows.push({ name: w.name, level: w.level || "", division: w.division || "", val });
+      const collected = collectLeaderboardMetricRows(m.category, {
+        division: m.division,
+        level: m.level,
+        move: m.move,
+        isOffense: isOff
       });
-      rows.sort((a, b) => b.val - a.val);
+      const rows = collected.rows || [];
       const table = rows.length
         ? `<table style="width:100%; border-collapse:collapse; font-size:12px;">
             <thead><tr>
@@ -14452,14 +14595,14 @@ async function testClipServerConnection() {
               <td style="padding:5px 6px; border-bottom:1px solid rgba(255,255,255,0.04);">${swEsc(r.name)}</td>
               <td style="padding:5px 6px; border-bottom:1px solid rgba(255,255,255,0.04);">${swEsc(r.division)}</td>
               <td style="padding:5px 6px; border-bottom:1px solid rgba(255,255,255,0.04);">${swEsc(r.level)}</td>
-              <td style="padding:5px 6px; border-bottom:1px solid rgba(255,255,255,0.04); text-align:right; font-family:monospace; font-weight:800;">${swEsc(r.val)}</td>
+              <td style="padding:5px 6px; border-bottom:1px solid rgba(255,255,255,0.04); text-align:right; font-family:monospace; font-weight:800;">${swEsc(r.displayVal != null ? r.displayVal : r.val)}</td>
             </tr>`).join("")}</tbody></table>`
-        : `<p style="color:var(--muted); font-size:12px;">No athletes with stats for this move in the current filters.</p>`;
+        : `<p style="color:var(--muted); font-size:12px;">No athletes with stats for this category in the current filters.</p>`;
       return `
         <div class="modal-overlay" onclick="if(event.target===this) closeLeaderboardMoveModal()">
           <div class="modal-box" style="max-width:560px; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">
             <div class="card-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span>${swEsc((m.move && m.move !== "null") ? m.move : (m.category || "Category"))} · ${isOff ? "Offense" : "Scored On"}</span>
+              <span>${swEsc((m.move && m.move !== "null") ? m.move : (m.label || m.category || "Category"))} · ${isOff ? "Offense" : "Scored On"}</span>
               <button type="button" class="btn" style="padding:4px 10px; font-size:11px;" onclick="closeLeaderboardMoveModal()">Close</button>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center;">
@@ -14685,22 +14828,24 @@ async function testClipServerConnection() {
             rtAvgNfPinLeaders.push({ ...w, val: rt.avgOurPerNfOrPin, displayVal: rt.fmt(rt.avgOurPerNfOrPin) + " (" + rt.nfOrPinCount + " NF/Pin)" });
           }
         });
-        const card = (title, leaders, mode, ascending) => `
+        const card = (title, leaders, mode, ascending, metricKey) => `
           <div style="background:var(--mat); border:1px solid var(--panelLine); padding:10px; border-radius:6px;">
-            <div class="sec-label">${swEsc(title)}</div>
+            <div class="sec-label" style="cursor:pointer; text-decoration:underline; text-underline-offset:2px;"
+              title="Open full team ranking"
+              onclick="openLeaderboardMetricModal('${swJs(metricKey || title)}', '${swJs(title)}', true)">${swEsc(title)}</div>
             ${buildLeaderboardPodium(leaders, null, mode || null, !!ascending)}
           </div>`;
         col2Html = [
-          card("Neutral Proficiency", neutralProfLeader, "prof"),
-          card("Top Proficiency", topProfLeader, "prof"),
-          card("Bottom Proficiency", bottomProfLeader, "prof"),
-          card("Avg Pts / Period 1", avgPtsP1Leaders, null),
-          card("Avg Pts / Period 2", avgPtsP2Leaders, null),
-          card("Avg Pts / Period 3", avgPtsP3Leaders, null),
-          card("Total Riding Time", rtTotalLeaders, null),
-          card("Avg RT per Match", rtAvgMatchLeaders, null),
-          card("Avg RT per Opportunity", rtAvgOppLeaders, null),
-          card("Avg RT per NF or Pin", rtAvgNfPinLeaders, null, true)
+          card("Neutral Proficiency", neutralProfLeader, "prof", false, "NeutralProf"),
+          card("Top Proficiency", topProfLeader, "prof", false, "TopProf"),
+          card("Bottom Proficiency", bottomProfLeader, "prof", false, "BottomProf"),
+          card("Avg Pts / Period 1", avgPtsP1Leaders, null, false, "AvgPtsP1"),
+          card("Avg Pts / Period 2", avgPtsP2Leaders, null, false, "AvgPtsP2"),
+          card("Avg Pts / Period 3", avgPtsP3Leaders, null, false, "AvgPtsP3"),
+          card("Total Riding Time", rtTotalLeaders, null, false, "RTTotal"),
+          card("Avg RT per Match", rtAvgMatchLeaders, null, false, "RTAvgMatch"),
+          card("Avg RT per Opportunity", rtAvgOppLeaders, null, false, "RTAvgOpp"),
+          card("Avg RT per NF or Pin", rtAvgNfPinLeaders, null, true, "RTAvgNfPin")
         ].join("");
       } else {
         // Scored On: avg points against by period
@@ -14713,17 +14858,19 @@ async function testClipServerConnection() {
             if (pp.avgAgainstP3 > 0) avgAgP3.push({ ...w, val: pp.avgAgainstP3, displayVal: String(pp.avgAgainstP3) });
           }
         });
-        const cardAg = (title, list) => {
+        const cardAg = (title, list, metricKey) => {
           list.sort((a, b) => b.val - a.val);
           return `<div style="background:var(--mat); border:1px solid var(--panelLine); padding:10px; border-radius:6px;">
-            <div class="sec-label">${swEsc(title)}</div>
+            <div class="sec-label" style="cursor:pointer; text-decoration:underline; text-underline-offset:2px;"
+              title="Open full team ranking"
+              onclick="openLeaderboardMetricModal('${swJs(metricKey || title)}', '${swJs(title)}', false)">${swEsc(title)}</div>
             ${buildLeaderboardPodium(list.slice(0, 3), "var(--red)", null)}
           </div>`;
         };
         col2Html = [
-          cardAg("Avg Pts Against / Period 1", avgAgP1),
-          cardAg("Avg Pts Against / Period 2", avgAgP2),
-          cardAg("Avg Pts Against / Period 3", avgAgP3)
+          cardAg("Avg Pts Against / Period 1", avgAgP1, "AvgAgainstP1"),
+          cardAg("Avg Pts Against / Period 2", avgAgP2, "AvgAgainstP2"),
+          cardAg("Avg Pts Against / Period 3", avgAgP3, "AvgAgainstP3")
         ].join("");
       }
 
@@ -15293,6 +15440,12 @@ function computeRawStatsBundle(wrestlerId) {
               <span>Top 3 Team Leaderboard (${swEsc(leaderboardDivision)} Division)</span>
               <span style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 ${helpIcon('stats_leaderboard')}
+                <select class="select" style="margin-bottom:0; width:auto; font-size:11px; font-weight:700;" title="Print detail level"
+                  onchange="leaderboardPrintScope = this.value;">
+                  <option value="top3" ${leaderboardPrintScope === 'top3' ? 'selected' : ''}>Top 3</option>
+                  <option value="team" ${leaderboardPrintScope === 'team' ? 'selected' : ''}>Team Ranking</option>
+                  <option value="expanded" ${leaderboardPrintScope === 'expanded' ? 'selected' : ''}>Team Expanded</option>
+                </select>
                 <button class="btn btn-gold" style="padding:4px 10px; font-size:10px;" onclick="printTeamLeaderboard('offense')">Print Offense</button>
                 <button class="btn btn-gold" style="padding:4px 10px; font-size:10px;" onclick="printTeamLeaderboard('defense')">Print Scored On</button>
                 <button class="btn btn-gold" style="padding:4px 10px; font-size:10px;" onclick="printTeamLeaderboard('both')">Print Both</button>
@@ -16330,78 +16483,115 @@ function computeRawStatsBundle(wrestlerId) {
     }
 
 
-    function buildLeaderboardPrintHtml(side) {
+    function getLeaderboardMajorCategories(isOff) {
+      if (isOff) {
+        return [
+          { key: "Takedown", label: "Takedowns (T3)", expandable: true },
+          { key: "FirstTd", label: "1st Takedowns", expandable: false },
+          { key: "FirstTdPct", label: "1st Takedown %", expandable: false },
+          { key: "ShotPct", label: "Shot %", expandable: false },
+          { key: "Near Fall / Pin", label: "Near Fall Exposures", expandable: true },
+          { key: "Turns", label: "Turns", expandable: true },
+          { key: "Reversal", label: "Reversals (R2)", expandable: true },
+          { key: "Escape", label: "Escapes (E1)", expandable: true },
+          { key: "Pins", label: "Pins / Falls", expandable: false },
+          { key: "FastestPin", label: "Fastest Pin", expandable: false },
+          { key: "NeutralProf", label: "Neutral Proficiency", expandable: false },
+          { key: "TopProf", label: "Top Proficiency", expandable: false },
+          { key: "BottomProf", label: "Bottom Proficiency", expandable: false },
+          { key: "AvgPtsP1", label: "Avg Pts / Period 1", expandable: false },
+          { key: "AvgPtsP2", label: "Avg Pts / Period 2", expandable: false },
+          { key: "AvgPtsP3", label: "Avg Pts / Period 3", expandable: false },
+          { key: "RTTotal", label: "Total Riding Time", expandable: false },
+          { key: "RTAvgMatch", label: "Avg RT per Match", expandable: false },
+          { key: "RTAvgOpp", label: "Avg RT per Opportunity", expandable: false },
+          { key: "RTAvgNfPin", label: "Avg RT per NF or Pin", expandable: false }
+        ];
+      }
+      return [
+        { key: "Takedown", label: "Takedowns Scored On", expandable: true },
+        { key: "FirstTdAgainst", label: "1st Takedowns", expandable: false },
+        { key: "FirstTdAgainstPct", label: "1st Takedown %", expandable: false },
+        { key: "Near Fall / Pin", label: "Near Falls Scored On", expandable: true },
+        { key: "Turns", label: "Turns Scored On", expandable: true },
+        { key: "Reversal", label: "Reversals Allowed", expandable: true },
+        { key: "Escape", label: "Escapes Allowed", expandable: true },
+        { key: "Pins", label: "Pins / Falls Scored On", expandable: false },
+        { key: "FastestPinned", label: "Fastest Pinned", expandable: false },
+        { key: "AvgAgainstP1", label: "Avg Pts Against / Period 1", expandable: false },
+        { key: "AvgAgainstP2", label: "Avg Pts Against / Period 2", expandable: false },
+        { key: "AvgAgainstP3", label: "Avg Pts Against / Period 3", expandable: false }
+      ];
+    }
+
+    function formatLeaderboardPrintTable(rows, limit) {
+      const list = Array.isArray(rows) ? rows : [];
+      const use = (limit && limit > 0) ? list.slice(0, limit) : list;
+      if (!use.length) return "<p style='margin:4px 0 12px 0;color:#666;'>None</p>";
+      const body = use.map(function (r, i) {
+        return "<tr><td>" + (i + 1) + "</td><td>" + swEsc(r.name) + "</td><td>" + swEsc(r.weightClass || "") +
+          "</td><td>" + swEsc(r.level || "") + "</td><td>" + swEsc(r.displayVal != null ? r.displayVal : r.val) + "</td></tr>";
+      }).join("");
+      return "<table><thead><tr><th>#</th><th>Athlete</th><th>Wt</th><th>Level</th><th>Value</th></tr></thead><tbody>" + body + "</tbody></table>";
+    }
+
+    function buildLeaderboardPrintHtml(side, scope) {
       const season = getActiveSeason();
       const team = (branding && branding.teamName) || "Strategic Wrestler";
-      const filteredAthletes = season.roster.filter(w => leaderboardDivision === "All" || w.division === leaderboardDivision);
       const isOff = side === "offense";
-      const dir = isOff ? "offense" : "defense";
-      const countMode = isOff ? "success" : "scored_on";
       const title = isOff ? "Offense Leaders" : "Scored On (Allowed)";
-      const categoryBoxes = isOff
-        ? [
-            { key: "Takedown", label: "Takedowns (T3)" },
-            { key: "FirstTd", label: "1st Takedowns" },
-            { key: "FirstTdPct", label: "1st Takedown %" },
-            { key: "Escape", label: "Escapes (E1)" },
-            { key: "Reversal", label: "Reversals (R2)" },
-            { key: "Near Fall / Pin", label: "Near Fall Exposures" },
-            { key: "Pins", label: "Pins / Falls" },
-            { key: "FastestPin", label: "Fastest Pin" },
-            { key: "Turns", label: "Turns" },
-            { key: "ShotPct", label: "Shot %" }
-          ]
-        : [
-            { key: "Takedown", label: "Takedowns Scored On" },
-            { key: "FirstTdAgainst", label: "1st Takedowns" },
-            { key: "FirstTdAgainstPct", label: "1st Takedown %" },
-            { key: "Escape", label: "Escapes Allowed" },
-            { key: "Reversal", label: "Reversals Allowed" },
-            { key: "Near Fall / Pin", label: "Near Falls Scored On" },
-            { key: "Pins", label: "Pins / Falls Scored On" },
-            { key: "FastestPinned", label: "Fastest Pinned" },
-            { key: "Turns", label: "Turns Scored On" }
-          ];
+      scope = scope || (typeof leaderboardPrintScope !== "undefined" ? leaderboardPrintScope : "top3") || "top3";
+      const scopeLabel = scope === "expanded" ? "Team Expanded" : (scope === "team" ? "Team Ranking" : "Top 3");
+      const limit = scope === "top3" ? 3 : 0;
+      const majors = getLeaderboardMajorCategories(isOff);
+      const division = leaderboardDivision || "All";
 
-      const sections = categoryBoxes.map(box => {
-        const leaders = [];
-        filteredAthletes.forEach(w => {
-          let val = 0;
-          if (box.key === "ShotPct") {
-            const sp = computeShotPercentage(w.id);
-            if (sp.taken >= 2 && sp.pct != null) leaders.push({ name: w.name, weightClass: w.weightClass, val: sp.pct, displayVal: sp.pct + "% (" + sp.success + "/" + sp.taken + ")" });
-            return;
-          }
-          if (box.key === "FastestPin" || box.key === "FastestPinned") {
-            const best = (typeof getFastestOfficialPinForWrestler === "function")
-              ? getFastestOfficialPinForWrestler(w.id, box.key === "FastestPin" ? "our" : "against")
-              : null;
-            if (best && best.sec != null) leaders.push({ name: w.name, weightClass: w.weightClass, val: best.sec, displayVal: best.clock || String(best.sec) });
-            return;
-          }
-          if (box.key === "Pins") val = countMoveSuccesses(w.id, "Pins", null, dir, countMode);
-          else if (box.key === "Near Fall / Pin") val = countMoveSuccesses(w.id, "Near Fall / Pin", null, dir, countMode);
-          else val = countMoveSuccesses(w.id, box.key, null, dir, countMode);
-          if (val > 0) leaders.push({ name: w.name, weightClass: w.weightClass, val, displayVal: String(val) });
+      const sections = majors.map(function (box) {
+        const collected = collectLeaderboardMetricRows(box.key, {
+          division: division,
+          level: "All",
+          move: null,
+          isOffense: isOff
         });
-        leaders.sort((a, b) => (box.key === "FastestPin" || box.key === "FastestPinned") ? (a.val - b.val) : (b.val - a.val));
-        const top = leaders.slice(0, 3);
-        if (!top.length) return "";
-        const rows = top.map((r, i) => "<tr><td>" + (swEsc(i) + 1) + "</td><td>" + swEsc(r.name) + "</td><td>" + (swEsc(r.weightClass || "")) + "</td><td>" + (swEsc(r.displayVal || r.val)) + "</td></tr>").join("");
-        return "<h3>" + swEsc(box.label) + "</h3><table><thead><tr><th>#</th><th>Athlete</th><th>Wt</th><th>Value</th></tr></thead><tbody>" + rows + "</tbody></table>";
-      }).filter(Boolean).join("");
+        const rows = collected.rows || [];
+        let html = "<h3>" + swEsc(box.label) + "</h3>" + formatLeaderboardPrintTable(rows, limit);
+
+        // Expanded: include minor move headings only when data exists
+        if (scope === "expanded" && box.expandable) {
+          const moves = (typeof getCategoryMoveList === "function")
+            ? getCategoryMoveList(box.key === "Near Fall / Pin" ? "Near Fall / Pin" : box.key)
+                .filter(function (mv) {
+                  return !(box.key === "Near Fall / Pin" && (String(mv).indexOf("Pin") >= 0 || mv === "Pin / Fall"));
+                })
+            : [];
+          moves.forEach(function (mv) {
+            const sub = collectLeaderboardMetricRows(box.key, {
+              division: division,
+              level: "All",
+              move: mv,
+              isOffense: isOff
+            });
+            if (!sub.rows || !sub.rows.length) return; // skip empty minor headings
+            html += "<h4 style='font-size:12px;margin:10px 0 4px 12px;color:#555;'>" + swEsc(mv) + "</h4>" +
+              formatLeaderboardPrintTable(sub.rows, 0);
+          });
+        }
+        return html;
+      }).join("");
 
       return "<h2>" + swEsc(team) + " — Team Leaderboard · " + swEsc(title) + "</h2>" +
-        "<p class='sub'>Division: " + swEsc(leaderboardDivision) + " · " + (swEsc(season.name || "")) + " · Printed " + new Date().toLocaleString() + "</p>" +
-        (sections || "<p>No leaders in this category yet.</p>");
+        "<p class='sub'>Division: " + swEsc(division) + " · Scope: " + swEsc(scopeLabel) + " · " +
+        swEsc(season.name || "") + " · Printed " + new Date().toLocaleString() + "</p>" +
+        (sections || "<p>No categories.</p>");
     }
 
     function printTeamLeaderboard(which) {
+      const scope = (typeof leaderboardPrintScope !== "undefined" ? leaderboardPrintScope : "top3") || "top3";
       let body = "";
       if (which === "both") {
-        body = buildLeaderboardPrintHtml("offense") + "<hr/>" + buildLeaderboardPrintHtml("defense");
+        body = buildLeaderboardPrintHtml("offense", scope) + "<hr/>" + buildLeaderboardPrintHtml("defense", scope);
       } else {
-        body = buildLeaderboardPrintHtml(which === "defense" ? "defense" : "offense");
+        body = buildLeaderboardPrintHtml(which === "defense" ? "defense" : "offense", scope);
       }
       const html = "<!DOCTYPE html><html><head><title>Team Leaderboard</title>" +
         "<style>" +
