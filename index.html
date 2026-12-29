@@ -547,7 +547,7 @@
     </div>
 
     <!-- Team / Season / Event / Save — single bar under banner -->
-    <div class="scope-bar" style="flex-direction:column; align-items:stretch; gap:4px;">
+    <div class="scope-bar" style="flex-direction:column; align-items:stretch; gap:8px; padding:12px 10px;">
       <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:space-between;">
         <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; min-width:0;">
           <span id="scope-team-name" style="font-weight:800; color:var(--teamColor); font-family:var(--teamFont); text-transform:uppercase; letter-spacing:0.3px;"></span>
@@ -6742,18 +6742,26 @@
       const season = getActiveSeason();
       const bout = (season.bouts || []).find(b => b.id === d.boutId) || (typeof getActiveBout === "function" ? getActiveBout() : null);
       const wrestler = (season.roster || []).find(w => w.id === d.wrestlerId) || (typeof getActiveWrestler === "function" ? getActiveWrestler() : null);
-      const opponent = bout ? (bout.opponent || bout.name || "Opponent") : "Opponent";
+      const opponent = bout ? (bout.opponent || bout.opponentTeam || bout.name || "Opponent") : "Opponent";
       const eventName = opponent;
       const wrestlerName = wrestler ? wrestler.name : "Wrestler";
       const dateStr = (bout && bout.date) || (d.date) || "";
       const id = "hl_" + Date.now().toString(36);
-      const baseName = highlightClipFileBase(wrestlerName, opponent, dateStr);
-      const timeTag = formatSecAsTimestamp(startSec).replace(":", "-") + "_" + formatSecAsTimestamp(endSec).replace(":", "-");
-      const fileBase = baseName + "_" + timeTag;
+      // Naming: wrestler_event_clipN (sequential per wrestler + event)
+      const boutIdKey = String(d.boutId || (bout && bout.id) || "");
+      const wrestlerIdKey = String(d.wrestlerId || (wrestler && wrestler.id) || "");
+      const priorSame = (highlightClipsStore || []).filter(c =>
+        String(c.wrestlerId || "") === wrestlerIdKey && String(c.boutId || "") === boutIdKey
+      );
+      const clipNum = priorSame.length + 1;
+      const eventSlug = safeFolderSlug(eventName);
+      const fileBase = safeFolderSlug(wrestlerName) + "_" + eventSlug + "_clip" + clipNum;
       const wrestlerFolder = safeFolderSlug(wrestlerName);
       const clip = {
         id, boutId: d.boutId || "", wrestlerId: d.wrestlerId || "", eventName, opponent, wrestlerName,
         date: dateStr,
+        clipNumber: clipNum,
+        fileBase: fileBase,
         startSec, endSec, durationSec: Math.round((endSec - startSec) * 10) / 10,
         label: ((document.getElementById("hl-label") || {}).value || ""),
         createdAt: new Date().toISOString(),
@@ -10719,6 +10727,58 @@ function pauseVideoAndGetTime() {
       return "";
     }
 
+    /** Parse official match-clock pin time (MM:SS) to seconds for ranking. Not video timestamp. */
+    function parseMatchClockToSeconds(v) {
+      const raw = String(v == null ? "" : v).trim();
+      if (!raw) return null;
+      const norm = (typeof normalizeClockTime === "function") ? (normalizeClockTime(raw) || raw) : raw;
+      const m = /^(\d{1,2}):(\d{1,2})(?:\.(\d))?$/.exec(norm);
+      if (!m) return null;
+      const mins = parseInt(m[1], 10);
+      const secs = Math.min(59, parseInt(m[2], 10));
+      const tenths = m[3] ? (parseInt(m[3], 10) / 10) : 0;
+      if (isNaN(mins) || isNaN(secs)) return null;
+      return mins * 60 + secs + tenths;
+    }
+
+    /**
+     * Fastest official pin time for a wrestler this season.
+     * mode "our" = they pinned someone (win by pin); "against" = they were pinned (loss by pin).
+     * Uses manually entered fallTime only — never event.timestamp / video playhead.
+     * Returns { sec, clock } or null.
+     */
+    function getFastestOfficialPinForWrestler(wrestlerId, mode) {
+      if (!wrestlerId) return null;
+      const season = typeof getActiveSeason === "function" ? getActiveSeason() : null;
+      if (!season) return null;
+      let bestSec = null;
+      let bestClock = "";
+      (season.matches || []).forEach(m => {
+        if (!m || m.wrestlerId !== wrestlerId) return;
+        let r = null;
+        try {
+          r = (typeof resolveMatchOutcome === "function")
+            ? resolveMatchOutcome(season, m)
+            : (typeof classifyMatchResult === "function" ? classifyMatchResult((typeof getEventsForMatch === "function" ? getEventsForMatch(season, m) : (m.events || []))) : null);
+        } catch (e) { return; }
+        if (!r || r.method !== "pin") return;
+        if (mode === "our" && r.result !== "win") return;
+        if (mode === "against" && r.result !== "loss") return;
+        const clock = (typeof getOfficialFallTime === "function")
+          ? getOfficialFallTime(r.pinEv, m)
+          : (m.fallTime || (r.pinEv && r.pinEv.fallTime) || "");
+        const sec = parseMatchClockToSeconds(clock);
+        if (sec == null) return;
+        if (bestSec == null || sec < bestSec) {
+          bestSec = sec;
+          bestClock = String(clock).trim() || ((typeof formatSecAsTimestamp === "function") ? formatSecAsTimestamp(sec) : String(sec));
+        }
+      });
+      if (bestSec == null) return null;
+      return { sec: bestSec, clock: bestClock };
+    }
+
+
     function setOfficialFallTime(matchId, val) {
       const v = normalizeClockTime(val) || String(val || "").trim();
       if (activeMatch && activeMatch.id === matchId) {
@@ -12472,7 +12532,7 @@ async function testClipServerConnection() {
 
                   return `
                     <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
-                      <td>${swEsc(m.date) || (bout ? swEsc(bout.date) : '—')}</td>
+                      <td>${(bout && bout.date) ? swEsc(bout.date) : (swEsc(m.date) || '—')}</td>
                       <td>${bout ? `${swEsc(bout.opponentTeam)} [${swEsc(bout.type)}]` : 'Individual Bout'}</td>
                       <td><strong>${swEsc(m.opponent)}</strong></td>
                       <td>${swEsc(m.level)}</td>
@@ -14371,9 +14431,10 @@ async function testClipServerConnection() {
         }
         if (m.level && m.level !== "All" && String(w.level || "") !== m.level) return;
         let val = 0;
+        const moveFilter = (m.move == null || m.move === "" || m.move === "null") ? null : m.move;
         if (m.category === "Pins") val = countMoveSuccesses(w.id, "Pins", null, dir, countMode);
-        else if (m.category === "Near Fall / Pin") val = countMoveSuccesses(w.id, "Near Fall / Pin", m.move, dir, countMode);
-        else val = countMoveSuccesses(w.id, m.category, m.move, dir, countMode);
+        else if (m.category === "Near Fall / Pin") val = countMoveSuccesses(w.id, "Near Fall / Pin", moveFilter, dir, countMode);
+        else val = countMoveSuccesses(w.id, m.category, moveFilter, dir, countMode);
         if (val > 0) rows.push({ name: w.name, level: w.level || "", division: w.division || "", val });
       });
       rows.sort((a, b) => b.val - a.val);
@@ -14398,7 +14459,7 @@ async function testClipServerConnection() {
         <div class="modal-overlay" onclick="if(event.target===this) closeLeaderboardMoveModal()">
           <div class="modal-box" style="max-width:560px; max-height:90vh; overflow:auto;" onclick="event.stopPropagation()">
             <div class="card-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span>${swEsc(m.move)} · ${isOff ? "Offense" : "Faced"}</span>
+              <span>${swEsc((m.move && m.move !== "null") ? m.move : (m.category || "Category"))} · ${isOff ? "Offense" : "Scored On"}</span>
               <button type="button" class="btn" style="padding:4px 10px; font-size:11px;" onclick="closeLeaderboardMoveModal()">Close</button>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center;">
@@ -14414,7 +14475,7 @@ async function testClipServerConnection() {
               <button type="button" class="btn btn-gold" style="padding:4px 10px; font-size:11px; margin-left:auto;" onclick="printLeaderboardMoveModal()">Print</button>
             </div>
             <div id="leaderboard-move-print-root">
-              <div style="font-size:12px; margin-bottom:8px; color:var(--muted);">${swEsc(m.category)} · ${swEsc(m.move)}</div>
+              <div style="font-size:12px; margin-bottom:8px; color:var(--muted);">${swEsc(m.category)}${(m.move && m.move !== "null") ? (" · " + swEsc(m.move)) : " · All moves"}</div>
               ${table}
             </div>
           </div>
@@ -14440,7 +14501,8 @@ async function testClipServerConnection() {
             { key: "Turns", label: "Turns", expandable: true },
             { key: "Reversal", label: "Reversals (R2)", expandable: true },
             { key: "Escape", label: "Escapes (E1)", expandable: true },
-            { key: "Pins", label: "Pins / Falls", expandable: false }
+            { key: "Pins", label: "Pins / Falls", expandable: false },
+            { key: "FastestPin", label: "Fastest Pin", expandable: false }
           ]
         : [
             { key: "Takedown", label: "Takedowns Scored On", expandable: true },
@@ -14450,7 +14512,8 @@ async function testClipServerConnection() {
             { key: "Turns", label: "Turns Scored On", expandable: true },
             { key: "Reversal", label: "Reversals Allowed", expandable: true },
             { key: "Escape", label: "Escapes Allowed", expandable: true },
-            { key: "Pins", label: "Pins / Falls Scored On", expandable: false }
+            { key: "Pins", label: "Pins / Falls Scored On", expandable: false },
+            { key: "FastestPinned", label: "Fastest Pinned", expandable: false }
           ];
 
       // Aggregate category leaders
@@ -14513,6 +14576,16 @@ async function testClipServerConnection() {
             }
             return;
           }
+          if (box.key === "FastestPin" || box.key === "FastestPinned") {
+            const mode = box.key === "FastestPin" ? "our" : "against";
+            const best = (typeof getFastestOfficialPinForWrestler === "function")
+              ? getFastestOfficialPinForWrestler(w.id, mode)
+              : null;
+            if (best && best.sec != null) {
+              leaders.push({ ...w, val: best.sec, displayVal: best.clock || String(best.sec) });
+            }
+            return;
+          }
           if (box.key === "Pins") {
             val = countMoveSuccesses(w.id, "Pins", null, dir, countMode);
           } else if (box.key === "Near Fall / Pin") {
@@ -14558,10 +14631,19 @@ async function testClipServerConnection() {
           <div style="background:var(--mat); border:1px solid ${expanded ? 'var(--gold)' : 'var(--panelLine)'}; padding:10px; border-radius:6px; cursor:${box.expandable ? 'pointer' : 'default'};"
                ${box.expandable ? `onclick="if (event.target.closest && event.target.closest('[data-move]')) return; leaderboardExpanded = (leaderboardExpanded === '${swJs(box.key)}') ? null : '${swJs(box.key)}'; render();"` : ""}>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <div class="sec-label">${swEsc(box.label)}</div>
+              <div class="sec-label" style="cursor:pointer; text-decoration:underline; text-underline-offset:2px;"
+                title="Open full team ranking for this category"
+                onclick="event.stopPropagation(); openLeaderboardMoveModal(this.getAttribute('data-cat'), null, this.getAttribute('data-off')==='1')"
+                data-cat="${String(box.key).replace(/"/g, '&quot;')}"
+                data-off="${isOff ? '1' : '0'}">${swEsc(box.label)}</div>
               ${box.expandable ? `<span style="font-size:10px; color:var(--muted);">${expanded ? '▲ collapse' : '▼ expand'}</span>` : ''}
             </div>
-            ${buildLeaderboardPodium(leaders, isOff ? 'var(--green)' : 'var(--red)', (box.key === 'ShotPct' || box.key === 'FirstTdPct' || box.key === 'FirstTdAgainstPct') ? 'pct' : null)}
+            ${buildLeaderboardPodium(
+              leaders,
+              isOff ? 'var(--green)' : 'var(--red)',
+              (box.key === 'ShotPct' || box.key === 'FirstTdPct' || box.key === 'FirstTdAgainstPct') ? 'pct' : null,
+              (box.key === 'FastestPin' || box.key === 'FastestPinned')
+            )}
             ${detailHtml}
           </div>
         `;
@@ -16265,6 +16347,7 @@ function computeRawStatsBundle(wrestlerId) {
             { key: "Reversal", label: "Reversals (R2)" },
             { key: "Near Fall / Pin", label: "Near Fall Exposures" },
             { key: "Pins", label: "Pins / Falls" },
+            { key: "FastestPin", label: "Fastest Pin" },
             { key: "Turns", label: "Turns" },
             { key: "ShotPct", label: "Shot %" }
           ]
@@ -16276,6 +16359,7 @@ function computeRawStatsBundle(wrestlerId) {
             { key: "Reversal", label: "Reversals Allowed" },
             { key: "Near Fall / Pin", label: "Near Falls Scored On" },
             { key: "Pins", label: "Pins / Falls Scored On" },
+            { key: "FastestPinned", label: "Fastest Pinned" },
             { key: "Turns", label: "Turns Scored On" }
           ];
 
@@ -16288,12 +16372,19 @@ function computeRawStatsBundle(wrestlerId) {
             if (sp.taken >= 2 && sp.pct != null) leaders.push({ name: w.name, weightClass: w.weightClass, val: sp.pct, displayVal: sp.pct + "% (" + sp.success + "/" + sp.taken + ")" });
             return;
           }
+          if (box.key === "FastestPin" || box.key === "FastestPinned") {
+            const best = (typeof getFastestOfficialPinForWrestler === "function")
+              ? getFastestOfficialPinForWrestler(w.id, box.key === "FastestPin" ? "our" : "against")
+              : null;
+            if (best && best.sec != null) leaders.push({ name: w.name, weightClass: w.weightClass, val: best.sec, displayVal: best.clock || String(best.sec) });
+            return;
+          }
           if (box.key === "Pins") val = countMoveSuccesses(w.id, "Pins", null, dir, countMode);
           else if (box.key === "Near Fall / Pin") val = countMoveSuccesses(w.id, "Near Fall / Pin", null, dir, countMode);
           else val = countMoveSuccesses(w.id, box.key, null, dir, countMode);
           if (val > 0) leaders.push({ name: w.name, weightClass: w.weightClass, val, displayVal: String(val) });
         });
-        leaders.sort((a, b) => b.val - a.val);
+        leaders.sort((a, b) => (box.key === "FastestPin" || box.key === "FastestPinned") ? (a.val - b.val) : (b.val - a.val));
         const top = leaders.slice(0, 3);
         if (!top.length) return "";
         const rows = top.map((r, i) => "<tr><td>" + (swEsc(i) + 1) + "</td><td>" + swEsc(r.name) + "</td><td>" + (swEsc(r.weightClass || "")) + "</td><td>" + (swEsc(r.displayVal || r.val)) + "</td></tr>").join("");
@@ -17479,7 +17570,42 @@ function computeRawStatsBundle(wrestlerId) {
         try { URL.revokeObjectURL(highlightsPlayerUrl); } catch (e) {}
         highlightsPlayerUrl = null;
       }
+      // Clicking a wrestler selects their clips for Highlight Reel generation (others unselected)
+      try {
+        (highlightClipsStore || []).forEach(c => {
+          if (!c) return;
+          if (id && id !== "__all__") {
+            c.selected = (String(c.wrestlerId || "") === String(id));
+          } else {
+            c.selected = true;
+          }
+        });
+        localStorage.setItem("sw-highlight-clips", JSON.stringify(highlightClipsStore || []));
+      } catch (e) {}
       render();
+    }
+
+    /** Select clips matching optional event + wrestler filters (Create Highlight Reel). */
+    function selectHighlightClipsByFilters(boutId, wrestlerId) {
+      try {
+        const allB = !boutId || boutId === "all";
+        const allW = !wrestlerId || wrestlerId === "all";
+        (highlightClipsStore || []).forEach(c => {
+          if (!c) return;
+          const boutOk = allB || String(c.boutId || "") === String(boutId);
+          const wrestOk = allW || String(c.wrestlerId || "") === String(wrestlerId);
+          c.selected = !!(boutOk && wrestOk);
+        });
+        localStorage.setItem("sw-highlight-clips", JSON.stringify(highlightClipsStore || []));
+      } catch (e) {}
+      try { render(); } catch (e) {}
+      try { if (typeof renderModal === "function" && activeModal === "highlight-reel") renderModal(); } catch (e) {}
+    }
+    function selectHighlightClipsByEvent(boutId) {
+      selectHighlightClipsByFilters(boutId, "all");
+    }
+    function selectHighlightClipsByWrestler(wrestlerId) {
+      selectHighlightClipsByFilters("all", wrestlerId);
     }
 
     function loadHighlightReelForWatch(reelId) {
@@ -17793,7 +17919,7 @@ function computeRawStatsBundle(wrestlerId) {
                   <span>Selected Clips ${selId ? "" : "(all)"}</span>
                   <button type="button" class="btn" style="padding:2px 8px; font-size:10px; width:auto; background:var(--panelLine); color:var(--chalk);" onclick="clearHighlightClips()">Clear Clips</button>
                 </div>
-                <p style="font-size:10px; color:var(--muted); margin:0 0 6px 0;">Check clips to include when creating a reel. Names follow MatScorer style: Wrestler_Opponent_date_times.</p>
+                <p style="font-size:10px; color:var(--muted); margin:0 0 6px 0;">Check clips to include when creating a reel, or click a wrestler on the left to select theirs. Clip files are named wrestler_event_clip#.</p>
                 ${clipListHtml}
               </div>
             </div>
@@ -19458,6 +19584,18 @@ const aiBody = `
         if (!taxonomy.TIE_MODIFIERS.includes(name)) taxonomy.TIE_MODIFIERS.push(name);
         modifierSubView = "ties";
       }
+      // Style tags (same rules as Admin)
+      const styles = [];
+      if (document.getElementById("scout-mod-style-folk")?.checked) styles.push("Folkstyle");
+      if (document.getElementById("scout-mod-style-free")?.checked) styles.push("Freestyle");
+      if (document.getElementById("scout-mod-style-greco")?.checked) styles.push("Greco");
+      if (styles.length && styles.length < 3) {
+        if (!modifierStyleTags) modifierStyleTags = {};
+        modifierStyleTags[name] = styles;
+      } else if (modifierStyleTags) {
+        delete modifierStyleTags[name];
+      }
+      try { if (typeof MODIFIER_STYLE_TAGS_KEY !== "undefined") SWDB.setItem(MODIFIER_STYLE_TAGS_KEY, JSON.stringify(modifierStyleTags || {})); } catch (e) {}
       persist();
       activeModal = null;
       toast("Added modifier: " + name, "success");
@@ -19488,6 +19626,21 @@ const aiBody = `
         selectedSubCat = null;
       }
       selectedPendingMove = null;
+      // Style tags (same rules as Admin)
+      const styles = [];
+      if (document.getElementById("scout-move-style-folk")?.checked) styles.push("Folkstyle");
+      if (document.getElementById("scout-move-style-free")?.checked) styles.push("Freestyle");
+      if (document.getElementById("scout-move-style-greco")?.checked) styles.push("Greco");
+      if (styles.length && styles.length < 3) {
+        if (!moveStyleTags) moveStyleTags = {};
+        moveStyleTags[name] = styles;
+      } else if (moveStyleTags) {
+        delete moveStyleTags[name];
+      }
+      try {
+        if (typeof MOVE_STYLE_TAGS_KEY !== "undefined") SWDB.setItem(MOVE_STYLE_TAGS_KEY, JSON.stringify(moveStyleTags || {}));
+        else localStorage.setItem("mat-scout-move-style-tags", JSON.stringify(moveStyleTags || {}));
+      } catch (e) {}
       persist();
       activeModal = null;
       toast("Added move: " + name, "success");
@@ -20094,6 +20247,12 @@ const aiBody = `
               </select>
               <label class="fld-label">Name</label>
               <input id="scout-mod-name" class="input" placeholder="e.g. Russian 2-on-1" onkeydown="if(event.key==='Enter'){event.preventDefault();saveScoutAddModifierFromForm();}" />
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0 4px 0; font-size:12px;">
+                <span style="color:var(--muted); font-weight:700; text-transform:uppercase;">Available in:</span>
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="scout-mod-style-folk" checked /> Folkstyle</label>
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="scout-mod-style-free" checked /> Freestyle</label>
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="scout-mod-style-greco" checked /> Greco-Roman</label>
+              </div>
               <div style="display:flex; gap:8px; margin-top:12px;">
                 <button class="btn btn-gold" style="flex:2;" onclick="saveScoutAddModifierFromForm()">Add Modifier</button>
                 <button class="btn" style="flex:1; background:var(--panelLine); color:var(--chalk);" onclick="closeModal()">Cancel</button>
@@ -20125,6 +20284,12 @@ const aiBody = `
               </div>
               <label class="fld-label">Move name</label>
               <input id="scout-move-name" class="input" placeholder="e.g. Sweep Single" onkeydown="if(event.key==='Enter'){event.preventDefault();saveScoutAddMoveFromForm();}" />
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0 4px 0; font-size:12px;">
+                <span style="color:var(--muted); font-weight:700; text-transform:uppercase;">Available in:</span>
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="scout-move-style-folk" checked /> Folkstyle</label>
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="scout-move-style-free" checked /> Freestyle</label>
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="scout-move-style-greco" checked /> Greco-Roman</label>
+              </div>
               <div style="display:flex; gap:8px; margin-top:12px;">
                 <button class="btn btn-gold" style="flex:2;" onclick="saveScoutAddMoveFromForm()">Add Move</button>
                 <button class="btn" style="flex:1; background:var(--panelLine); color:var(--chalk);" onclick="closeModal()">Cancel</button>
@@ -20213,11 +20378,21 @@ const aiBody = `
           <div class="modal-overlay" onclick="if(event.target===this) closeModal()">
             <div class="modal-box" style="max-width:520px;" onclick="event.stopPropagation()">
               <div class="card-title">Create Highlight Reel</div>
-              <p style="font-size:12px; color:var(--muted); margin:0 0 10px 0;">${swEsc(nClips)} selected clip(s) of ${swEsc(nAll)}. Gemini builds the edit plan from your prompt; local clip server stitches .mp4 clips when available.</p>
+              <p style="font-size:12px; color:var(--muted); margin:0 0 10px 0;">
+                ${swEsc(nClips)} selected clip(s) of ${swEsc(nAll)}. Clips are named <strong style="color:var(--chalk);">wrestler_event_clip#</strong>.
+                Select clips on the Highlights page (click a wrestler on the left, or check boxes), or apply the filters below.
+                Gemini builds the edit plan; the local clip server stitches .mp4 when available.
+              </p>
               <label style="font-size:11px; color:var(--muted);">Event (from schedule — duals &amp; tournaments)</label>
               <select id="hr-bout" class="select" style="color:var(--chalk); background:var(--mat); border:1px solid var(--panelLine); width:100%; margin-bottom:8px;">${boutOpts}</select>
               <label style="font-size:11px; color:var(--muted);">Wrestler</label>
-              <select id="hr-wrestler" class="select" style="color:var(--chalk); background:var(--mat); border:1px solid var(--panelLine); width:100%; margin-bottom:8px;">${wrestlerOpts}</select>
+              <select id="hr-wrestler" class="select" style="color:var(--chalk); background:var(--mat); border:1px solid var(--panelLine); width:100%; margin-bottom:6px;">${wrestlerOpts}</select>
+              <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                <button type="button" class="btn" style="padding:4px 10px; font-size:11px; background:var(--panelLine); color:var(--chalk);"
+                  onclick="(function(){ const b=document.getElementById('hr-bout'); const w=document.getElementById('hr-wrestler'); selectHighlightClipsByFilters(b?b.value:'all', w?w.value:'all'); toast('Clip selection updated from filters.', 'success', 3000); })()">Apply filter to selected clips</button>
+                <button type="button" class="btn" style="padding:4px 10px; font-size:11px; background:var(--panelLine); color:var(--chalk);"
+                  onclick="selectHighlightClipsByFilters('all','all'); toast('All clips selected.', 'info', 2500);">Select all clips</button>
+              </div>
               <label style="font-size:11px; color:var(--muted);">Target length (seconds)</label>
               <input id="hr-length" class="input" type="number" min="15" max="600" value="60" />
               <label style="font-size:11px; color:var(--muted);">Music</label>
