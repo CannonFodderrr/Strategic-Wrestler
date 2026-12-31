@@ -2380,6 +2380,12 @@
     let boutSheetEdit = null; // { matchId, weight } for Official Bout Sheet name/stats editor
     let recordBookIncludeExh = false; // when true, Exh matches count in Record Book
     let recordBookExpanded = {}; // sectionKey -> true when showing top 10
+    /** Ask the Stats: saved question templates { id, title, question } */
+    let askStatsSavedQuestions = [];
+    let askStatsLastQuestion = "";
+    let askStatsLastAnswer = "";
+    let askStatsBusy = false;
+    const ASK_STATS_SAVED_KEY = "sw-ask-stats-saved-questions";
     /** Persistent record book (survives season switches; included in Save). Varsity only. Separate by style. */
     let recordBook = { byStyle: {}, updatedAt: null };
     const RECORD_BOOK_KEY = "sw-record-book-v1";
@@ -2456,7 +2462,7 @@
     let editEventMoveCategory = ""; // filter key for Edit Logged Action move dropdown
     let editModifierSubView = "ties"; // ties | finishes | rides in Edit Logged Action
     let viewingMatchId = null;
-    let boutSheetClickMode = "edit"; // "edit" = name/stats modal; "log" = match log
+    // Bout sheet: single click flow — Match Log if scored, Manual Entry if not (no mode toggle)
     let editingWrestler = null;
     let editingBout = null;
     let expandedStatMove = null;
@@ -5420,6 +5426,10 @@
           const hl = localStorage.getItem("sw-highlight-clips");
           if (hl) highlightClipsStore = JSON.parse(hl) || [];
         } catch (e) { highlightClipsStore = []; }
+        try {
+          const aq = localStorage.getItem(ASK_STATS_SAVED_KEY);
+          if (aq) askStatsSavedQuestions = JSON.parse(aq) || [];
+        } catch (e) { askStatsSavedQuestions = []; }
         try {
           const hr = localStorage.getItem("sw-highlight-reels");
           if (hr) highlightReelsStore = JSON.parse(hr) || [];
@@ -12505,25 +12515,9 @@ async function testClipServerConnection() {
       render();
     }
 
-    /** Season Match Ledger: view-only — Match Log if events exist, else Bout Sheet entry view. */
+    /** Season Match Ledger: Match Log preferred; Manual Entry only if not yet scored. */
     function viewSeasonMatchLedgerEntry(matchId) {
-      const season = getActiveSeason();
-      const match = (season.matches || []).find(m => m.id === matchId);
-      if (!match) return toast("Match not found.", "error");
-      const evs = (typeof getEventsForMatch === "function") ? getEventsForMatch(season, match) : [];
-      if (evs && evs.length) {
-        openMatchLog(matchId);
-        return;
-      }
-      // No event log — show bout sheet entry in read-only mode
-      boutSheetEdit = {
-        matchId: matchId,
-        weight: String(match.assignedWeight || match.weightClass || ""),
-        focusSide: "our",
-        readOnly: true
-      };
-      activeModal = "bout-sheet-edit";
-      try { renderModal(); } catch (e) { render(); }
+      boutSheetRowClick(matchId, "");
     }
 
     function deleteMatch(matchId) {
@@ -12729,11 +12723,9 @@ async function testClipServerConnection() {
         const matchesAtWeight = varsityMatches.filter(m => String(m.assignedWeight || "") === String(weight));
         if (matchesAtWeight.length === 0) {
           // Do not auto-fill roster names or forfeits — coach enters names/results manually
-          const rowClick = (boutSheetClickMode === "log")
-            ? ""
-            : `onclick="boutSheetNameClick('','${swJs(weight)}','our')"`;
+          const rowClick = `onclick="boutSheetRowClick('','${swJs(weight)}')"`;
           return `
-            <tr style="cursor:pointer;" title="${boutSheetClickMode === "log" ? "No match logged yet" : "Click to enter names / scores"}" ${rowClick}>
+            <tr style="cursor:pointer;" title="Click to enter names / scores" ${rowClick}>
               <td><strong>${swEsc(weight)}</strong></td>
               <td style="color:var(--muted);">—</td>
               <td style="color:var(--muted);">—</td>
@@ -12787,7 +12779,7 @@ async function testClipServerConnection() {
           }
 
           return `
-            <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
+            <tr style="cursor:pointer;" title="Click for Match Log (or enter scores if unscored)" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
               <td><strong>${swEsc(m.assignedWeight)}</strong> ${m.isBumped ? '<span style="color:var(--gold); font-size:9px;">[↑ Bumped]</span>' : ''}</td>
               <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); boutSheetNameClick('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : '<span style="color:var(--muted);">—</span>')}</td>
               <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); boutSheetNameClick('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : '<span style="color:var(--muted);">—</span>'}</td>
@@ -12837,7 +12829,7 @@ async function testClipServerConnection() {
         }
 
         return `
-          <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
+          <tr style="cursor:pointer;" title="Click for Match Log (or enter scores if unscored)" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
             <td><strong>${swEsc(m.assignedWeight)}</strong></td>
             <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); boutSheetNameClick('${swJs(m.id)}','${swJs(m.assignedWeight)}','our')">${(m.wrestlerId && m.ourW) ? swEsc(m.ourW.name) : (m.wrestlerName && String(m.wrestlerName).trim() ? swEsc(m.wrestlerName) : '<span style="color:var(--muted);">—</span>')}</td>
             <td style="text-decoration:underline dotted;" title="Click to edit name" onclick="event.stopPropagation(); boutSheetNameClick('${swJs(m.id)}','${swJs(m.assignedWeight)}','opp')">${m.opponent && String(m.opponent).trim() ? swEsc(m.opponent) : '<span style="color:var(--muted);">—</span>'}</td>
@@ -12857,11 +12849,6 @@ async function testClipServerConnection() {
               <div style="font-size:11px; color:var(--muted);">${swEsc(season.name)} · ${activeBout ? `${swEsc(activeBout.date)} [${swEsc(activeBout.type)}] vs ${swEsc(activeBout.opponentTeam)} (${swEsc(activeBout.division)})` : 'All Season Events'}</div>
             </div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <button type="button" class="btn" style="padding:8px 14px; font-size:12px; min-height:34px; font-weight:800; background:var(--gold); color:var(--mat); border:2px solid #e0b85a; box-shadow:0 0 0 1px var(--goldDim);"
-                onclick="boutSheetClickMode = (boutSheetClickMode === 'edit' ? 'log' : 'edit'); render();"
-                title="Toggle what a row click does: Manual Entry (names/scores) or Match Log">
-                ${boutSheetClickMode === 'edit' ? 'Mode: Manual Entry' : 'Mode: Match Log'}
-              </button>
               <button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="quickScoreFromMatScorer()" title="Import MatScorer JSON results into this event">MatScorer Quick Score</button>
               <button class="btn btn-gold" style="padding:8px 14px; font-size:12px; min-height:34px;" onclick="openExpandedBoutSheet()">Expanded Bout Sheet</button>
               ${activeBout && store.activeBoutId && store.activeBoutId !== "all" ? (
@@ -12923,51 +12910,73 @@ async function testClipServerConnection() {
 
     
     
+    /**
+     * Unified bout sheet / ledger click:
+     * - No match yet → Manual Entry (names + quick scores)
+     * - Match has scoring → Match Log (preferred breakdown)
+     * - Match exists but unscored → Manual Entry to add data
+     * Never overwrites existing scoring from the entry editor.
+     */
     function boutSheetRowClick(matchId, weight) {
-      if (boutSheetClickMode === "log") {
-        if (!matchId) {
-          toast("No match logged at this weight yet. Switch to Manual Entry to add names/scores.", "info", 4000);
-          return;
-        }
-        const season = getActiveSeason();
-        const match = (season.matches || []).find(m => m.id === matchId);
-        const evs = match && typeof getEventsForMatch === "function" ? getEventsForMatch(season, match) : [];
-        if (evs && evs.length) openMatchLog(matchId);
-        else {
-          // Bout-sheet-only entry: open read-only entry view
-          boutSheetEdit = { matchId: matchId, weight: String(weight || ""), focusSide: "our", readOnly: true };
-          activeModal = "bout-sheet-edit";
-          try { renderModal(); } catch (e) { render(); }
-        }
+      const season = getActiveSeason();
+      if (!season) return;
+
+      // Empty weight / no match id → create via Manual Entry
+      if (!matchId) {
+        openBoutSheetNameEditor("", weight || "", "our");
         return;
       }
-      openBoutSheetNameEditor(matchId || "", weight || "", "our");
+
+      const match = (season.matches || []).find(m => m.id === matchId);
+      if (!match) {
+        openBoutSheetNameEditor(matchId, weight || "", "our");
+        return;
+      }
+
+      // Preferred: Match Log when any scoring events exist
+      const evs = (typeof getEventsForMatch === "function") ? getEventsForMatch(season, match) : [];
+      if (evs && evs.length) {
+        openMatchLog(matchId);
+        return;
+      }
+
+      // Scored via quickResult only (no event list) — still show Match Log shell if possible,
+      // otherwise Manual Entry in view-only so we don't wipe the result.
+      if (typeof matchHasSavedScoring === "function" && matchHasSavedScoring(season, match)) {
+        openMatchLog(matchId);
+        return;
+      }
+
+      // Unscored match — allow Manual Entry
+      openBoutSheetNameEditor(matchId, weight || (match.assignedWeight || match.weightClass || ""), "our");
     }
 
-    /** Name-cell clicks must obey the same mode as row clicks. */
+    /** Name-cell clicks use the same unified flow. */
     function boutSheetNameClick(matchId, weight, side) {
-      if (boutSheetClickMode === "log") {
-        boutSheetRowClick(matchId, weight);
-        return;
-      }
-      openBoutSheetNameEditor(matchId || "", weight || "", side || "our");
+      boutSheetRowClick(matchId, weight);
     }
 
     function openBoutSheetNameEditor(matchId, weight, side) {
       if (typeof guardSeasonLocked === "function" && guardSeasonLocked("editing bout sheet")) return;
       const season = getActiveSeason();
       if (!season) return;
+      // If opening from Season Match Ledger, pin the event from the match
+      if (matchId) {
+        const m0 = (season.matches || []).find(m => m.id === matchId);
+        if (m0 && m0.boutId && (!store.activeBoutId || store.activeBoutId === "all" || store.activeBoutId !== m0.boutId)) {
+          try { store.activeBoutId = m0.boutId; } catch (e) {}
+        }
+      }
       const activeBout = typeof getActiveBout === "function" ? getActiveBout() : null;
       if (!activeBout || !store.activeBoutId || store.activeBoutId === "all") {
         return toast("Select a specific event before editing bout sheet entries.", "info", 4000);
       }
+      // If somehow opened on a scored match, force read-only (Match Log is preferred)
       let readOnly = false;
       if (matchId) {
         const match = (season.matches || []).find(m => m.id === matchId);
-        // Manual Entry must not override scoring already saved (Scout or prior bout-sheet)
-        if (match && matchHasSavedScoring(season, match)) {
+        if (match && typeof matchHasSavedScoring === "function" && matchHasSavedScoring(season, match)) {
           readOnly = true;
-          toast("This match already has scoring saved. Opening view-only — switch to Match Log for the full event list.", "info", 4500);
         }
       }
       boutSheetEdit = {
@@ -13822,7 +13831,7 @@ async function testClipServerConnection() {
             }
 
             return `
-          <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
+          <tr style="cursor:pointer;" title="Click for Match Log (or enter scores if unscored)" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
             <td style="text-align:center; font-weight:800;">${swEsc(weight)}</td>
             <td>
               <strong>Home:</strong> ${ourW ? swEsc(ourW.name) : 'Unknown'}
@@ -15592,6 +15601,9 @@ function computeRawStatsBundle(wrestlerId) {
               </button>
               <button class="btn" style="padding:4px 10px; font-size:11px; font-weight:800; background:${statsMode === 'recordbook' ? 'var(--gold)' : 'var(--mat)'}; color:${statsMode === 'recordbook' ? 'var(--mat)' : 'var(--chalk)'}; border:1px solid var(--panelLine);" onclick="statsMode = 'recordbook'; render();">
                 📖 Record Book
+              </button>
+              <button class="btn" style="padding:4px 10px; font-size:11px; font-weight:800; background:var(--mat); color:var(--chalk); border:1px solid var(--panelLine);" onclick="openAskStatsModal()" title="Ask questions about team/athlete stats using AI + live season data">
+                💬 Ask the Stats
               </button>
             </div>
 
@@ -20292,7 +20304,288 @@ const aiBody = `
       if (extra) root.insertAdjacentHTML("beforeend", extra);
     }
 
+
+    /* ===== Ask the Stats (AI Q&A over live season data) ===== */
+    function persistAskStatsSavedQuestions() {
+      try {
+        localStorage.setItem(ASK_STATS_SAVED_KEY, JSON.stringify(askStatsSavedQuestions || []));
+      } catch (e) {}
+    }
+
+    function openAskStatsModal() {
+      activeModal = "ask-stats";
+      try { renderModal(); } catch (e) { render(); }
+    }
+
+    /**
+     * Compact structured snapshot of the active season for Gemini.
+     * Prefer numbers over narrative so answers stay grounded in real data.
+     */
+    function buildAskStatsContextPayload() {
+      const season = getActiveSeason();
+      if (!season) return { error: "No active season" };
+      const roster = (season.roster || []).filter(w => !w.archived && !w.quit);
+      const athletes = roster.map(w => {
+        const matches = (season.matches || []).filter(m => m.wrestlerId === w.id);
+        let wins = 0, losses = 0, ties = 0, pins = 0, pinned = 0;
+        const choiceCounts = { Top: 0, Bottom: 0, Neutral: 0, Defer: 0 };
+        let ptsFor = 0, ptsAgainst = 0;
+        let winsAfterBottom = 0, matchesAfterBottom = 0;
+        let winsAfterTop = 0, matchesAfterTop = 0;
+        let winsAfterNeutral = 0, matchesAfterNeutral = 0;
+        let ptsWhenBottom = 0, ptsWhenTop = 0, ptsWhenNeutral = 0;
+        let nBottom = 0, nTop = 0, nNeutral = 0;
+
+        matches.forEach(m => {
+          let r = null;
+          try {
+            r = (typeof resolveMatchOutcome === "function")
+              ? resolveMatchOutcome(season, m)
+              : null;
+          } catch (e) {}
+          if (!r || r.result === "unscored") return;
+          if (r.result === "win") {
+            wins++;
+            if (r.method === "pin") pins++;
+          } else if (r.result === "loss") {
+            losses++;
+            if (r.method === "pin") pinned++;
+          } else if (r.result === "tie") ties++;
+          ptsFor += Number(r.ourP) || 0;
+          ptsAgainst += Number(r.oppP) || 0;
+
+          const evs = (typeof getEventsForMatch === "function")
+            ? getEventsForMatch(season, m)
+            : [];
+          // Choices this match (period start positions / defer)
+          const choices = (evs || []).filter(e => e && e.category === "Choice");
+          let primaryPos = null;
+          choices.forEach(e => {
+            const d = String(e.detail || e.move || "").trim();
+            if (/defer/i.test(d)) choiceCounts.Defer++;
+            else if (/top/i.test(d)) { choiceCounts.Top++; primaryPos = primaryPos || "Top"; }
+            else if (/bottom/i.test(d)) { choiceCounts.Bottom++; primaryPos = primaryPos || "Bottom"; }
+            else if (/neutral/i.test(d)) { choiceCounts.Neutral++; primaryPos = primaryPos || "Neutral"; }
+          });
+          // Approximate "after chooses X": first non-defer choice position vs result
+          if (primaryPos === "Bottom") {
+            matchesAfterBottom++;
+            ptsWhenBottom += Number(r.ourP) || 0;
+            nBottom++;
+            if (r.result === "win") winsAfterBottom++;
+          } else if (primaryPos === "Top") {
+            matchesAfterTop++;
+            ptsWhenTop += Number(r.ourP) || 0;
+            nTop++;
+            if (r.result === "win") winsAfterTop++;
+          } else if (primaryPos === "Neutral") {
+            matchesAfterNeutral++;
+            ptsWhenNeutral += Number(r.ourP) || 0;
+            nNeutral++;
+            if (r.result === "win") winsAfterNeutral++;
+          }
+        });
+
+        // Move tallies (offense success)
+        const allEvs = (season.events || []).filter(e => e && e.wrestlerId === w.id);
+        const countOff = (cat) => allEvs.filter(e =>
+          e.category === cat && e.direction === "offense" && e.outcome === "success"
+        ).length;
+        const td = countOff("Takedown");
+        const esc = countOff("Escape");
+        const rev = countOff("Reversal");
+        const nf = allEvs.filter(e =>
+          (e.category === "Near Fall / Pin" || e.category === "Exposure / Pin") &&
+          e.direction === "offense" && e.outcome === "success" &&
+          !(typeof isPinLikeEvent === "function" && isPinLikeEvent(e))
+        ).length;
+
+        const avg = (sum, n) => (n > 0 ? Math.round((sum / n) * 100) / 100 : null);
+
+        return {
+          name: w.name,
+          weightClass: w.weightClass,
+          division: w.division,
+          level: w.level,
+          record: wins + "-" + losses + (ties ? ("-" + ties) : ""),
+          wins, losses, ties, pins, pinned,
+          matchCount: matches.length,
+          pointsFor: ptsFor,
+          pointsAgainst: ptsAgainst,
+          avgPointsPerMatch: avg(ptsFor, matches.length),
+          takedowns: td,
+          escapes: esc,
+          reversals: rev,
+          nearFalls: nf,
+          choices: choiceCounts,
+          afterChoice: {
+            bottom: { matches: matchesAfterBottom, wins: winsAfterBottom, avgPoints: avg(ptsWhenBottom, nBottom) },
+            top: { matches: matchesAfterTop, wins: winsAfterTop, avgPoints: avg(ptsWhenTop, nTop) },
+            neutral: { matches: matchesAfterNeutral, wins: winsAfterNeutral, avgPoints: avg(ptsWhenNeutral, nNeutral) }
+          }
+        };
+      });
+
+      return {
+        seasonName: season.name || "",
+        style: season.style || (typeof getSeasonStyle === "function" ? getSeasonStyle() : "Folkstyle"),
+        teamName: (branding && branding.teamName) || "",
+        generatedAt: new Date().toISOString(),
+        athleteCount: athletes.length,
+        matchCount: (season.matches || []).length,
+        athletes: athletes
+      };
+    }
+
+    async function submitAskStatsQuestion(optQuestion) {
+      if (askStatsBusy) return;
+      const qEl = document.getElementById("ask-stats-question");
+      const question = String(optQuestion != null ? optQuestion : (qEl ? qEl.value : "") || "").trim();
+      if (!question) return toast("Type a question first.", "info", 3000);
+
+      const key = (typeof getAiApiKeyForBackend === "function")
+        ? getAiApiKeyForBackend("gemini")
+        : "";
+      if (!key) {
+        toast("Add your Gemini API key in Admin (AI settings) to use Ask the Stats.", "error", 7000);
+        return;
+      }
+
+      askStatsBusy = true;
+      askStatsLastQuestion = question;
+      askStatsLastAnswer = "Thinking…";
+      try { renderModal(); } catch (e) {}
+
+      let payload;
+      try {
+        payload = buildAskStatsContextPayload();
+      } catch (e) {
+        askStatsBusy = false;
+        askStatsLastAnswer = "Failed to build stats context: " + (e.message || e);
+        try { renderModal(); } catch (e2) {}
+        return;
+      }
+
+      const systemPrompt =
+        "You are a wrestling team stats analyst for Strategic Wrestler. " +
+        "Answer ONLY using the JSON data provided. Use exact numbers from the data. " +
+        "If the data cannot answer the question, say so clearly. " +
+        "Be concise. Prefer tables or bullet lists for multi-athlete answers. " +
+        "Do not invent athletes or matches. Season style and records are Varsity/active roster focused.";
+
+      const userPrompt =
+        "SEASON STATS JSON:\n" + JSON.stringify(payload) +
+        "\n\nUSER QUESTION:\n" + question +
+        "\n\nAnswer the question using only that JSON.";
+
+      try {
+        const textOut = await callGeminiGenerate(key, [{ text: systemPrompt + "\n\n" + userPrompt }], null);
+        askStatsLastAnswer = String(textOut || "").trim() || "(No answer returned.)";
+      } catch (err) {
+        askStatsLastAnswer = "Error: " + (err && err.message ? err.message : String(err));
+        toast(askStatsLastAnswer, "error", 8000);
+      }
+      askStatsBusy = false;
+      try { renderModal(); } catch (e) {}
+    }
+
+    function saveAskStatsQuestionFromForm() {
+      const titleEl = document.getElementById("ask-stats-save-title");
+      const qEl = document.getElementById("ask-stats-question");
+      const title = titleEl ? titleEl.value.trim() : "";
+      const question = qEl ? qEl.value.trim() : (askStatsLastQuestion || "");
+      if (!title) return toast("Enter a short title (e.g. Defers).", "info", 3000);
+      if (!question) return toast("Enter the full question to save.", "info", 3000);
+      const id = "aq_" + Date.now().toString(36);
+      askStatsSavedQuestions = askStatsSavedQuestions || [];
+      // Replace same title
+      askStatsSavedQuestions = askStatsSavedQuestions.filter(x =>
+        String(x.title || "").toLowerCase() !== title.toLowerCase()
+      );
+      askStatsSavedQuestions.unshift({ id, title, question, savedAt: new Date().toISOString() });
+      if (askStatsSavedQuestions.length > 40) askStatsSavedQuestions = askStatsSavedQuestions.slice(0, 40);
+      persistAskStatsSavedQuestions();
+      if (titleEl) titleEl.value = "";
+      toast('Saved question "' + title + '"', "success", 3000);
+      try { renderModal(); } catch (e) {}
+    }
+
+    function useSavedAskStatsQuestion(id) {
+      const item = (askStatsSavedQuestions || []).find(x => x.id === id);
+      if (!item) return;
+      const qEl = document.getElementById("ask-stats-question");
+      if (qEl) qEl.value = item.question || "";
+      askStatsLastQuestion = item.question || "";
+      // Auto-run
+      submitAskStatsQuestion(item.question);
+    }
+
+    function deleteSavedAskStatsQuestion(id) {
+      askStatsSavedQuestions = (askStatsSavedQuestions || []).filter(x => x.id !== id);
+      persistAskStatsSavedQuestions();
+      try { renderModal(); } catch (e) {}
+    }
+
+    function renderAskStatsModalHtml() {
+      const saved = askStatsSavedQuestions || [];
+      const savedHtml = saved.length
+        ? saved.map(s => `
+            <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+              <button type="button" class="btn" style="flex:1; text-align:left; padding:6px 10px; font-size:12px; background:var(--mat); border:1px solid var(--panelLine); color:var(--chalk);"
+                onclick="useSavedAskStatsQuestion('${swJs(s.id)}')" title="${swEsc(s.question || '')}">
+                <strong style="color:var(--gold);">${swEsc(s.title || "Untitled")}</strong>
+                <span style="display:block; font-size:10px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${swEsc(s.question || "")}</span>
+              </button>
+              <button type="button" class="btn" style="padding:4px 8px; font-size:11px; background:var(--redDim); color:var(--red); width:auto;" onclick="deleteSavedAskStatsQuestion('${swJs(s.id)}')" title="Delete saved question">✕</button>
+            </div>
+          `).join("")
+        : `<p style="font-size:11px; color:var(--muted); margin:0 0 8px 0;">No saved questions yet. Ask one, then save it with a short title.</p>`;
+
+      const answerBlock = askStatsLastAnswer
+        ? `<div style="margin-top:12px; padding:10px 12px; background:var(--mat); border:1px solid var(--panelLine); border-radius:6px; max-height:280px; overflow:auto; white-space:pre-wrap; font-size:13px; line-height:1.45; color:var(--chalk);">${swEsc(askStatsLastAnswer)}</div>`
+        : `<p style="font-size:11px; color:var(--muted); margin:12px 0 0 0;">Answer will appear here.</p>`;
+
+      return `
+        <div class="modal-overlay" onclick="if(event.target===this) closeModal()">
+          <div class="modal-box" style="max-width:640px; max-height:92vh; overflow:auto;" onclick="event.stopPropagation()">
+            <div class="card-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span>💬 Ask the Stats</span>
+              <button type="button" class="btn" style="padding:4px 10px; font-size:11px;" onclick="closeModal()">Close</button>
+            </div>
+            <p style="font-size:12px; color:var(--muted); margin:0 0 10px 0;">
+              Questions use live season data from this device (roster, matches, choices, scores). Requires a Gemini API key in Admin.
+            </p>
+            <label class="fld-label">Your question</label>
+            <textarea id="ask-stats-question" class="input" rows="3" style="width:100%; resize:vertical; min-height:72px;"
+              placeholder="e.g. Total number of Defers per wrestler?  How many matches has Mike won after he chooses bottom?">${swEsc(askStatsLastQuestion || "")}</textarea>
+            <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-gold" style="flex:1; min-width:120px;"
+                onclick="submitAskStatsQuestion()" ${askStatsBusy ? "disabled" : ""}>${askStatsBusy ? "Asking…" : "Ask"}</button>
+            </div>
+            ${answerBlock}
+            <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--panelLine);">
+              <div class="sec-label" style="margin-bottom:8px;">Save this question for quick reuse</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+                <div style="flex:1; min-width:120px;">
+                  <label class="fld-label">Title</label>
+                  <input id="ask-stats-save-title" class="input" placeholder="e.g. Defers" />
+                </div>
+                <button type="button" class="btn btn-green" style="padding:8px 12px;" onclick="saveAskStatsQuestionFromForm()">Save Question</button>
+              </div>
+              <p style="font-size:10px; color:var(--muted); margin:6px 0 10px 0;">Only the question text is saved (not the answer). Click a saved title to ask it again with current data.</p>
+              <div class="sec-label" style="margin-bottom:6px;">Saved questions</div>
+              ${savedHtml}
+            </div>
+          </div>
+        </div>`;
+    }
+
     function renderModalBase(root) {
+
+      if (activeModal === "ask-stats") {
+        root.innerHTML = renderAskStatsModalHtml();
+        return;
+      }
 
       if (activeModal === "leaderboard-move" && leaderboardMoveModal) {
         root.innerHTML = renderLeaderboardMoveModalHtml();
