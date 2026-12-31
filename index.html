@@ -10736,13 +10736,35 @@ function pauseVideoAndGetTime() {
     let techPromptShownFor = null; // match id already prompted this session
 
     function normalizeClockTime(v) {
-      const s = String(v == null ? "" : v).trim();
+      let s = String(v == null ? "" : v).trim();
       if (!s) return "";
+      // Leading-colon times from bout sheet / prompts: ":48" → "0:48"
+      if (/^:(\d{1,2})(?:\.(\d))?$/.test(s)) s = "0" + s;
       const m = /^(\d{1,2}):(\d{1,2})(?:\.(\d))?$/.exec(s);
       if (!m) return s;
       const mins = parseInt(m[1], 10);
       const secs = Math.min(59, parseInt(m[2], 10));
+      if (isNaN(mins) || isNaN(secs)) return s;
       return mins + ":" + String(secs).padStart(2, "0") + (m[3] ? "." + m[3] : "");
+    }
+
+    /** Display pin/clock time always as M:SS (e.g. 0:48), never bare :48 or 0:00 placeholder for empty. */
+    function formatFallTimeDisplay(v) {
+      if (v == null || String(v).trim() === "") return "";
+      const sec = (typeof parseMatchClockToSeconds === "function") ? parseMatchClockToSeconds(v) : null;
+      if (sec == null || sec < 0) {
+        const n = normalizeClockTime(v);
+        return n || String(v).trim();
+      }
+      // Reject pure zeros used as placeholders
+      if (sec === 0 && !/:0*0(\.0*)?$/.test(String(v).trim()) && String(v).trim() !== "0" && String(v).trim() !== "0:00") {
+        /* keep */ 
+      }
+      const mins = Math.floor(sec);
+      const whole = Math.floor(sec);
+      const m = Math.floor(whole / 60);
+      const s = whole % 60;
+      return m + ":" + String(s).padStart(2, "0");
     }
 
     function findSeasonMatch(matchId) {
@@ -10759,67 +10781,75 @@ function pauseVideoAndGetTime() {
     }
 
     /** Parse official match-clock pin time to total seconds for ranking.
-     * Accepts: "0:45", "1:05", "1:05.5", "45", "45s", "0.45" (rare), and leading/trailing junk.
-     * Not intended for long video playhead times (those are filtered when > ~20 min).
+     * Accepts: "0:45", ":45", "1:05", "1:05.5", "45", "45s".
+     * Returns null for empty / unparseable / pure placeholder 0:00 when source is blank.
      */
     function parseMatchClockToSeconds(v) {
       if (v == null) return null;
       if (typeof v === "number" && isFinite(v) && v >= 0) {
-        // Plain seconds number (e.g. 45) — treat as match-clock seconds if under 20 minutes
+        if (v === 0) return null; // never treat bare 0 as a real pin time
         return v <= 1200 ? v : null;
       }
       let raw = String(v).trim();
       if (!raw) return null;
-      // Strip common wrappers: "Pin 0:45", "P2 1:12", "(0:32)"
+      // Strip wrappers
       raw = raw.replace(/^[Pp]in\s*/i, "").replace(/^[Pp]\d\s*/i, "").replace(/[()]/g, "").trim();
+      if (!raw) return null;
+      // ":48" → treat as 0:48
+      if (/^:\d/.test(raw)) raw = "0" + raw;
       const norm = (typeof normalizeClockTime === "function") ? (normalizeClockTime(raw) || raw) : raw;
-      // MM:SS or M:SS(.t)
+      // Reject empty / dash placeholders
+      if (!norm || norm === "—" || norm === "-") return null;
+      // MM:SS(.t)
       let m = /^(\d{1,2}):(\d{1,2})(?:\.(\d))?$/.exec(norm);
       if (m) {
         const mins = parseInt(m[1], 10);
         const secs = Math.min(59, parseInt(m[2], 10));
         const tenths = m[3] ? (parseInt(m[3], 10) / 10) : 0;
         if (isNaN(mins) || isNaN(secs)) return null;
-        return mins * 60 + secs + tenths;
+        const total = mins * 60 + secs + tenths;
+        // 0:00 is not a valid entered pin time for ranking
+        if (total === 0) return null;
+        return total;
       }
-      // Bare seconds: "45", "45s", "32.5"
+      // Bare seconds
       m = /^(\d{1,4}(?:\.\d+)?)\s*s?$/i.exec(norm);
       if (m) {
         const n = parseFloat(m[1]);
-        if (!isFinite(n) || n < 0) return null;
-        // Guard against video timestamps stored as plain large numbers
-        if (n > 1200) return null;
+        if (!isFinite(n) || n <= 0 || n > 1200) return null;
         return n;
       }
       return null;
     }
 
-    /** Locate official fall time string for a pin match (match.fallTime, pinEv.fallTime, any pin-like event). */
+    /** Locate official fall time string for a pin match. Official fallTime only — never video timestamp. */
     function findPinFallTimeClock(season, match, pinEv) {
-      if (pinEv && pinEv.fallTime) return String(pinEv.fallTime);
-      if (match && match.fallTime) return String(match.fallTime);
+      const candidates = [];
+      if (pinEv && pinEv.fallTime) candidates.push(String(pinEv.fallTime));
+      if (match && match.fallTime) candidates.push(String(match.fallTime));
       try {
         const evs = (typeof getEventsForMatch === "function")
           ? getEventsForMatch(season, match)
           : ((match && match.events) || []);
-        for (let i = 0; i < (evs || []).length; i++) {
-          const e = evs[i];
-          if (!e) continue;
-          if (e.fallTime && (typeof isPinLikeEvent !== "function" || isPinLikeEvent(e))) return String(e.fallTime);
-        }
-        // Any event on this match with fallTime (bout-sheet may attach it loosely)
-        for (let i = 0; i < (evs || []).length; i++) {
-          if (evs[i] && evs[i].fallTime) return String(evs[i].fallTime);
-        }
+        (evs || []).forEach(e => {
+          if (!e || !e.fallTime) return;
+          if (typeof isPinLikeEvent === "function" && isPinLikeEvent(e)) candidates.unshift(String(e.fallTime));
+          else candidates.push(String(e.fallTime));
+        });
       } catch (e) {}
+      for (let i = 0; i < candidates.length; i++) {
+        const c = String(candidates[i] || "").trim();
+        if (!c || c === "—" || c === "0:00" || c === "0" || c === ":00") continue;
+        if (parseMatchClockToSeconds(c) != null) return c;
+      }
       return "";
     }
 
     /**
      * Fastest official pin time for a wrestler this season.
-     * mode "our" = they pinned someone (win by pin); "against" = they were pinned (loss by pin).
-     * Prefers manually entered fallTime; if missing, falls back to pin event match-clock-like timestamp under 20 min.
-     * Returns { sec, clock } or null.
+     * mode "our" = win by pin; "against" = loss by pin.
+     * ONLY ranks pins with a real entered fallTime (not missing, not 0:00, not video timestamp alone).
+     * Returns { sec, clock } with clock formatted as M:SS, or null.
      */
     function getFastestOfficialPinForWrestler(wrestlerId, mode) {
       if (!wrestlerId) return null;
@@ -10838,27 +10868,19 @@ function pauseVideoAndGetTime() {
         if (!r || r.method !== "pin") return;
         if (mode === "our" && r.result !== "win") return;
         if (mode === "against" && r.result !== "loss") return;
-        let clock = findPinFallTimeClock(season, m, r.pinEv);
-        let sec = parseMatchClockToSeconds(clock);
-        // Fallback: short pin event timestamp that looks like a match clock (not a long video offset)
-        if (sec == null && r.pinEv) {
-          const ts = r.pinEv.timestamp != null ? r.pinEv.timestamp : r.pinEv.ts;
-          const tsSec = parseMatchClockToSeconds(ts);
-          if (tsSec != null && tsSec <= 600) {
-            sec = tsSec;
-            clock = String(ts).trim();
-          }
-        }
-        if (sec == null) return;
+        const clock = findPinFallTimeClock(season, m, r.pinEv);
+        const sec = parseMatchClockToSeconds(clock);
+        if (sec == null || sec <= 0) return; // no time entered → do not rank
         if (bestSec == null || sec < bestSec) {
           bestSec = sec;
-          bestClock = String(clock).trim() || ((typeof formatSecAsTimestamp === "function") ? formatSecAsTimestamp(sec) : String(sec));
+          bestClock = (typeof formatFallTimeDisplay === "function")
+            ? (formatFallTimeDisplay(clock) || formatFallTimeDisplay(sec))
+            : String(clock).trim();
         }
       });
       if (bestSec == null) return null;
-      return { sec: bestSec, clock: bestClock };
+      return { sec: bestSec, clock: bestClock || formatFallTimeDisplay(bestSec) };
     }
-
 
     function setOfficialFallTime(matchId, val) {
       const v = normalizeClockTime(val) || String(val || "").trim();
@@ -12483,6 +12505,27 @@ async function testClipServerConnection() {
       render();
     }
 
+    /** Season Match Ledger: view-only — Match Log if events exist, else Bout Sheet entry view. */
+    function viewSeasonMatchLedgerEntry(matchId) {
+      const season = getActiveSeason();
+      const match = (season.matches || []).find(m => m.id === matchId);
+      if (!match) return toast("Match not found.", "error");
+      const evs = (typeof getEventsForMatch === "function") ? getEventsForMatch(season, match) : [];
+      if (evs && evs.length) {
+        openMatchLog(matchId);
+        return;
+      }
+      // No event log — show bout sheet entry in read-only mode
+      boutSheetEdit = {
+        matchId: matchId,
+        weight: String(match.assignedWeight || match.weightClass || ""),
+        focusSide: "our",
+        readOnly: true
+      };
+      activeModal = "bout-sheet-edit";
+      try { renderModal(); } catch (e) { render(); }
+    }
+
     function deleteMatch(matchId) {
       const season = getActiveSeason();
       const match = (season.matches || []).find(m => m.id === matchId);
@@ -12613,9 +12656,9 @@ async function testClipServerConnection() {
                   else resultStr = "TIE";
 
                   if (r.method === "pin" && r.result === "win") {
-                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pin (${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
+                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pin (${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || '—')))}) ✎</span>`;
                   } else if (r.method === "pin" && r.result === "loss") {
-                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pinned (${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
+                    outcomeDisplay = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">Pinned (${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || '—')))}) ✎</span>`;
                   } else if (r.method === "dq") {
                     outcomeDisplay = "DQ";
                   } else if (r.method === "forfeit") {
@@ -12629,7 +12672,7 @@ async function testClipServerConnection() {
                   }
 
                   return `
-                    <tr style="cursor:pointer;" title="${boutSheetClickMode === 'log' ? 'View match log' : 'Edit bout sheet entry'}" onclick="boutSheetRowClick('${swJs(m.id)}','${swJs(m.assignedWeight)}')">
+                    <tr style="cursor:pointer;" title="View match (read-only)" onclick="viewSeasonMatchLedgerEntry('${swJs(m.id)}')">
                       <td>${(bout && bout.date) ? swEsc(bout.date) : (swEsc(m.date) || '—')}</td>
                       <td>${bout ? `${swEsc(bout.opponentTeam)} [${swEsc(bout.type)}]` : 'Individual Bout'}</td>
                       <td><strong>${swEsc(m.opponent)}</strong></td>
@@ -12718,9 +12761,9 @@ async function testClipServerConnection() {
           teamScoreOpp += teamPtsOpp;
 
           if (r.method === "pin" && r.result === "win") {
-            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
+            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || '—')))}) ✎</span>`;
           } else if (r.method === "pin" && r.result === "loss") {
-            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
+            resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || '—')))}) ✎</span>`;
           } else if (r.method === "dq" && r.result === "win") {
             resultStr = `WIN (DQ)`;
           } else if (r.method === "dq" && r.result === "loss") {
@@ -12768,9 +12811,9 @@ async function testClipServerConnection() {
         const pinEv = r.pinEv;
         let resultStr = "—";
         if (r.method === "pin" && r.result === "win") {
-          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
+          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">WIN (Pin ${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || '—')))}) ✎</span>`;
         } else if (r.method === "pin" && r.result === "loss") {
-          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || '—'))}) ✎</span>`;
+          resultStr = `<span style="cursor:pointer; text-decoration:underline;" onclick="event.stopPropagation(); promptEditFallTime('${swJs(m.id)}')">LOSS (Pinned ${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || '—')))}) ✎</span>`;
         } else if (r.method === "dq" && r.result === "win") {
           resultStr = `WIN (DQ)`;
         } else if (r.method === "dq" && r.result === "loss") {
@@ -12882,8 +12925,20 @@ async function testClipServerConnection() {
     
     function boutSheetRowClick(matchId, weight) {
       if (boutSheetClickMode === "log") {
-        if (matchId) openMatchLog(matchId);
-        else toast("No match logged at this weight yet. Switch to Manual Entry to add names/scores.", "info", 4000);
+        if (!matchId) {
+          toast("No match logged at this weight yet. Switch to Manual Entry to add names/scores.", "info", 4000);
+          return;
+        }
+        const season = getActiveSeason();
+        const match = (season.matches || []).find(m => m.id === matchId);
+        const evs = match && typeof getEventsForMatch === "function" ? getEventsForMatch(season, match) : [];
+        if (evs && evs.length) openMatchLog(matchId);
+        else {
+          // Bout-sheet-only entry: open read-only entry view
+          boutSheetEdit = { matchId: matchId, weight: String(weight || ""), focusSide: "our", readOnly: true };
+          activeModal = "bout-sheet-edit";
+          try { renderModal(); } catch (e) { render(); }
+        }
         return;
       }
       openBoutSheetNameEditor(matchId || "", weight || "", "our");
@@ -12892,15 +12947,13 @@ async function testClipServerConnection() {
     /** Name-cell clicks must obey the same mode as row clicks. */
     function boutSheetNameClick(matchId, weight, side) {
       if (boutSheetClickMode === "log") {
-        if (matchId) openMatchLog(matchId);
-        else toast("No match logged at this weight yet. Switch to Manual Entry to add names/scores.", "info", 4000);
+        boutSheetRowClick(matchId, weight);
         return;
       }
       openBoutSheetNameEditor(matchId || "", weight || "", side || "our");
     }
 
     function openBoutSheetNameEditor(matchId, weight, side) {
-      // Opens SW modal for names + basic stats (works before/after Scout scoring)
       if (typeof guardSeasonLocked === "function" && guardSeasonLocked("editing bout sheet")) return;
       const season = getActiveSeason();
       if (!season) return;
@@ -12908,10 +12961,20 @@ async function testClipServerConnection() {
       if (!activeBout || !store.activeBoutId || store.activeBoutId === "all") {
         return toast("Select a specific event before editing bout sheet entries.", "info", 4000);
       }
+      let readOnly = false;
+      if (matchId) {
+        const match = (season.matches || []).find(m => m.id === matchId);
+        // Manual Entry must not override scoring already saved (Scout or prior bout-sheet)
+        if (match && matchHasSavedScoring(season, match)) {
+          readOnly = true;
+          toast("This match already has scoring saved. Opening view-only — switch to Match Log for the full event list.", "info", 4500);
+        }
+      }
       boutSheetEdit = {
         matchId: matchId || "",
         weight: String(weight || ""),
-        focusSide: side || "our"
+        focusSide: side || "our",
+        readOnly: readOnly
       };
       activeModal = "bout-sheet-edit";
       renderModal();
@@ -13015,6 +13078,17 @@ async function testClipServerConnection() {
       const season = getActiveSeason();
       const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
       if (!season || !bout || !boutSheetEdit) return;
+      if (boutSheetEdit.readOnly) {
+        toast("This entry is view-only. Scoring already saved cannot be overwritten from Manual Entry.", "info", 4500);
+        return;
+      }
+      if (boutSheetEdit.matchId) {
+        const existing = (season.matches || []).find(m => m.id === boutSheetEdit.matchId);
+        if (existing && matchHasSavedScoring(season, existing)) {
+          toast("This match already has scoring. Name/score edits from Manual Entry are blocked to protect saved data.", "info", 5000);
+          return;
+        }
+      }
       const ourNameEl = document.getElementById("bse-our-name");
       const oppNameEl = document.getElementById("bse-opp-name");
       const ourName = ourNameEl ? ourNameEl.value.trim() : "";
@@ -13055,6 +13129,10 @@ async function testClipServerConnection() {
       const season = getActiveSeason();
       const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
       if (!season || !bout || !boutSheetEdit) return;
+      if (boutSheetEdit.readOnly) {
+        toast("View-only: scoring already saved for this match.", "info", 3500);
+        return;
+      }
       const def = boutSheetBasicStatDefs().find(d => d.code === code);
       if (!def) return;
       const ourNameEl = document.getElementById("bse-our-name");
@@ -13139,6 +13217,7 @@ async function testClipServerConnection() {
       const season = getActiveSeason();
       const bout = typeof getActiveBout === "function" ? getActiveBout() : null;
       if (!season || !bout || !boutSheetEdit) return;
+      if (boutSheetEdit.readOnly) return toast("View-only: cannot remove scoring.", "info", 3000);
       const match = (season.matches || []).find(m => m.id === boutSheetEdit.matchId);
       if (!match || !Array.isArray(match.events)) return;
       match.events = match.events.filter(e => e.id !== eventId);
@@ -13198,8 +13277,10 @@ async function testClipServerConnection() {
       if (match && typeof resolveMatchOutcome === "function") r = resolveMatchOutcome(season, match);
       else if (typeof classifyMatchResult === "function") r = classifyMatchResult(events);
       const defs = boutSheetBasicStatDefs();
-      const chip = (code, scoredBy) =>
-        `<button type="button" class="chip chip-compact" style="min-width:40px;" onclick="boutSheetAddBasicStat('${code}','${scoredBy}')">${code}</button>`;
+      const readOnly = !!(boutSheetEdit && boutSheetEdit.readOnly);
+      const chip = (code, scoredBy) => readOnly
+        ? `<span class="chip chip-compact" style="min-width:40px; opacity:0.45; cursor:default;">${code}</span>`
+        : `<button type="button" class="chip chip-compact" style="min-width:40px;" onclick="boutSheetAddBasicStat('${code}','${scoredBy}')">${code}</button>`;
       const chipsRow = (scoredBy) => defs.map(d => chip(d.code, scoredBy)).join("");
 
       const evRows = events.length
@@ -13231,14 +13312,14 @@ async function testClipServerConnection() {
               <div>
                 <label class="fld-label">Home / Our athlete</label>
                 <div style="display:flex; gap:6px; align-items:center;">
-                  <input id="bse-our-name" class="input" style="margin-bottom:0; flex:1;" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler (leave blank if none)" />
+                  <input id="bse-our-name" class="input" style="margin-bottom:0; flex:1;" value="${String(ourName).replace(/"/g, '&quot;')}" placeholder="Our wrestler (leave blank if none)" ${readOnly ? "readonly" : ""} />
                   <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk); white-space:nowrap;" onclick="document.getElementById('bse-our-name').value='';" title="Clear home name (forfeit)">Clear</button>
                 </div>
               </div>
               <div>
                 <label class="fld-label">Opponent athlete</label>
                 <div style="display:flex; gap:6px; align-items:center;">
-                  <input id="bse-opp-name" class="input" style="margin-bottom:0; flex:1;" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent (leave blank if none)" />
+                  <input id="bse-opp-name" class="input" style="margin-bottom:0; flex:1;" value="${String(oppName).replace(/"/g, '&quot;')}" placeholder="Opponent (leave blank if none)" ${readOnly ? "readonly" : ""} />
                   <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk); white-space:nowrap;" onclick="document.getElementById('bse-opp-name').value='';" title="Clear opponent name (forfeit)">Clear</button>
                 </div>
               </div>
@@ -13260,8 +13341,11 @@ async function testClipServerConnection() {
             <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px;">${chipsRow("opp")}</div>
             <p class="muted-note-sm">P1/P2 under Our = penalty points we receive (against opponent). P1/P2 under Opponent = penalties on us. Pin/FF/DQ under Our = we win by that method; under Opponent = we lose by that method.</p>
             <div class="modal-actions">
-              <button type="button" class="btn btn-gold" onclick="saveBoutSheetEditFromForm()">Save &amp; Close</button>
-              <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="boutSheetEdit=null; closeModal();">Cancel</button>
+              ${readOnly
+                ? `<button type="button" class="btn btn-gold" onclick="boutSheetEdit=null; closeModal();">Close</button>
+                   <span style="font-size:11px; color:var(--muted); align-self:center;">View only — scoring already saved</span>`
+                : `<button type="button" class="btn btn-gold" onclick="saveBoutSheetEditFromForm()">Save &amp; Close</button>
+                   <button type="button" class="btn btn-toolbar" style="background:var(--panelLine); color:var(--chalk);" onclick="boutSheetEdit=null; closeModal();">Cancel</button>`}
             </div>
           </div>
         </div>`;
@@ -16046,9 +16130,24 @@ function computeRawStatsBundle(wrestlerId) {
       const mid = match.id;
       if (!mid) return Array.isArray(match.events) ? match.events.slice() : [];
       const fromSeason = ((season && season.events) || []).filter(e => e && e.matchId === mid);
-      if (fromSeason.length) return fromSeason;
-      if (Array.isArray(match.events) && match.events.length) return match.events.slice();
-      return [];
+      const fromMatch = Array.isArray(match.events) ? match.events.filter(Boolean) : [];
+      if (!fromSeason.length) return fromMatch.slice();
+      if (!fromMatch.length) return fromSeason;
+      // Merge by id (season list wins on conflict) so bout-sheet + scout events both surface
+      const byId = new Map();
+      fromMatch.forEach(e => { if (e && e.id) byId.set(e.id, e); else byId.set("m_" + byId.size, e); });
+      fromSeason.forEach(e => { if (e && e.id) byId.set(e.id, e); else byId.set("s_" + byId.size, e); });
+      return Array.from(byId.values());
+    }
+
+    /** True when a match already has scoring history (Scout or bout-sheet). */
+    function matchHasSavedScoring(season, match) {
+      if (!match) return false;
+      const evs = getEventsForMatch(season, match);
+      if (evs && evs.length) return true;
+      if (match.quickResult && String(match.quickResult).trim()) return true;
+      if ((Number(match.quickOurScore) || 0) > 0 || (Number(match.quickOppScore) || 0) > 0) return true;
+      return false;
     }
 
     /**
@@ -21312,8 +21411,10 @@ const aiBody = `
         } else {
           const w = season.roster.find(r => r.id === match.wrestlerId);
           const bout = season.bouts.find(b => b.id === match.boutId);
-          const evs = (season.events || [])
-            .filter(e => e.matchId === match.id)
+          const evs = ((typeof getEventsForMatch === "function")
+              ? getEventsForMatch(season, match)
+              : (season.events || []).filter(e => e.matchId === match.id)
+            ).slice()
             .sort((a, b) => {
               const sa = (a.videoTimeSec != null) ? a.videoTimeSec : parseVideoTimestampToSec(a.timestamp);
               const sb = (b.videoTimeSec != null) ? b.videoTimeSec : parseVideoTimestampToSec(b.timestamp);
@@ -21324,8 +21425,11 @@ const aiBody = `
             });
           const r = classifyMatchResult(evs);
           const pinEv = r.pinEv;
+          const pinClock = (typeof formatFallTimeDisplay === "function")
+            ? (formatFallTimeDisplay(getOfficialFallTime(pinEv, match) || (pinEv && pinEv.fallTime)) || "")
+            : (getOfficialFallTime(pinEv, match) || (pinEv && pinEv.fallTime) || "");
           let resultLabel = r.result === "win" ? "WIN" : r.result === "loss" ? "LOSS" : "TIE";
-          if (r.method === "pin") resultLabel += pinEv ? ` (Pin ${(getOfficialFallTime(pinEv, m) || pinEv.fallTime || "—")})` : " (Pin)";
+          if (r.method === "pin") resultLabel += pinClock ? (" (Pin " + pinClock + ")") : " (Pin)";
           else if (r.method === "forfeit") resultLabel += " (Forfeit)";
           else if (r.method === "tech") resultLabel += ` TF ${r.ourP}-${r.oppP}`;
           else if (r.method === "major") resultLabel += ` MD ${r.ourP}-${r.oppP}`;
@@ -21352,7 +21456,7 @@ const aiBody = `
                 </div>
 
                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
-                  ${pinEv ? `<button class="btn btn-gold" style="font-size:11px;" onclick="promptEditFallTime('${swJs(match.id)}')">Edit Pin Time (${swEsc((getOfficialFallTime(pinEv, m) || pinEv.fallTime || "—"))})</button>` : ""}
+                  ${pinEv ? `<button class="btn btn-gold" style="font-size:11px;" onclick="promptEditFallTime('${swJs(match.id)}')">Edit Pin Time (${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || "—")))})</button>` : ""}
                   ${(bout && bout.finalized)
                     ? `<button class="btn btn-red" style="font-size:11px; opacity:0.45; cursor:not-allowed;" disabled title="Event is finalized — reopen the dual to delete matches">Delete Match (Locked)</button>`
                     : `<button class="btn btn-red" style="font-size:11px;" onclick="deleteMatch('${swJs(match.id)}')">Delete Match</button>`}
