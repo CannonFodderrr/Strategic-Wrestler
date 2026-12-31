@@ -4000,6 +4000,10 @@
         SWDB.setItem(BRANDING_STORAGE_KEY, JSON.stringify(branding));
         SWDB.setItem(COLOR_THEME_STORAGE_KEY, JSON.stringify(customTheme));
         SWDB.setItem(CONFIG_STORAGE_KEY, JSON.stringify(appConfig));
+        try {
+          if (appConfig && appConfig.coachShareEmails != null) localStorage.setItem("sw-coach-share-emails", String(appConfig.coachShareEmails || ""));
+          if (appConfig && appConfig.wrestlerShareEmails != null) localStorage.setItem("sw-wrestler-share-emails", String(appConfig.wrestlerShareEmails || ""));
+        } catch (eShare) {}
         SWDB.setItem(AWARDS_STORAGE_KEY, JSON.stringify(awards));
         SWDB.setItem(GEAR_STORAGE_KEY, JSON.stringify(gearInventory));
         SWDB.setItem(ROSTER_LIBRARY_KEY, JSON.stringify(rosterLibrary));
@@ -5091,7 +5095,15 @@
       const em = String(email || "").trim().toLowerCase();
       if (!em) return false;
       const raw = String(listStr || "").split(/[\n,;]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
-      return raw.indexOf(em) >= 0;
+      if (raw.indexOf(em) >= 0) return true;
+      // Gmail-style: ignore dots in local-part for matching
+      const norm = function (e) {
+        const parts = String(e || "").split("@");
+        if (parts.length !== 2) return e;
+        return parts[0].replace(/\./g, "") + "@" + parts[1];
+      };
+      const emN = norm(em);
+      return raw.some(function (x) { return norm(x) === emN; });
     }
 
     /** Resolve coach vs wrestler from Google account email (coach list / wrestler list / license).
@@ -5206,6 +5218,24 @@
         return;
       }
       const email = (typeof googleUserEmail === "string" && googleUserEmail) ? googleUserEmail : "";
+      // Coach/wrestler email lists live in appConfig (and full backups). Load latest backup
+      // first so Admin → "Share folders with coaches" is available before role matching.
+      try {
+        setLoginStatus("Loading team data for access check…");
+        if (typeof autoLoadMostRecentBackup === "function") {
+          // silent=true, force=true so coach share emails from Drive backup are applied even if local data exists
+          await autoLoadMostRecentBackup(true, true);
+        }
+      } catch (eLoad) {
+        console.warn("login backup preload", eLoad);
+      }
+      // Also merge any locally cached share-email lists (survives before full config hydrate)
+      try {
+        const cachedCoaches = localStorage.getItem("sw-coach-share-emails");
+        const cachedWrestlers = localStorage.getItem("sw-wrestler-share-emails");
+        if (cachedCoaches && !(appConfig.coachShareEmails || "").trim()) appConfig.coachShareEmails = cachedCoaches;
+        if (cachedWrestlers && !(appConfig.wrestlerShareEmails || "").trim()) appConfig.wrestlerShareEmails = cachedWrestlers;
+      } catch (e) {}
       const role = resolveRoleFromGoogleEmail(email);
       if (role === "coach") {
         setLoginStatus("Matched coach account" + (email ? (" · " + email) : "") + "…");
@@ -7433,7 +7463,7 @@ function pauseVideoAndGetTime() {
       "roster_print": "Pick what to print from the dropdown, then press Print. Roster is the basic weight-class list; Expanded Roster adds contact info; Roster Changes is the add/drop/archive audit trail for the season; Gear Inventory lists every item issued and outstanding. Printing follows the Division and Level filters currently set on this page, so narrow those first if you only want part of the team.",
       "roster_athletes": "Manage athletes on your active roster. Click 'Edit' on an athlete to set contact info (wrestler + 2 parent phone/email slots) and status flags: INJ (injured), SUSP (suspended), QUIT (no longer on team). Additional Status Flags can be created in the Admin page. The Gear Issue button is used to issue/turn in gear to an athlete. The Archive button is used to remove a wrestler from the roster but maintain all stats and dual meet points from that wrestler. The Delete button found in the Edit pop-up window, will permanently delete the wrestler and all stats that wrestler accumulated. Only use Delete when the wrestler was entered in error, never competed and has no stats or team points, otherwise Archive. The colored pills under each athlete's name show attendance: red = Absences, gold = Excused and Late counts (with any injury-related count in parentheses), and the right-most pill is their overall present rate — green is 90%+, gold is 75-89%, red is below 75%.",
       "season_naming": "Season display name is built as: optional Custom Season Name + Year + Wrestling Style. Year can be a single year (2026) or overlapping years (2026-2027). Example: custom 'Winter' + year '2026-2027' + Folkstyle → 'Winter 2026-2027 Folkstyle'. If custom name is blank, the name is just '2026-2027 Folkstyle'.",
-      "calendar_tab": "Click the 📅 icon to add a month tab, then click any day to take attendance, create a dual/tournament (same as Roster + Add Bout), or add a custom calendar note. Every wrestler starts each day as unmarked/unknown — use 'Mark All Present' for a normal practice day, then adjust exceptions, or mark athletes individually. A day's attendance snapshot (e.g. '8/10 in attendance - 1 exc, 1 unk') only appears once at least one wrestler has been marked for that day. Boys-only events show blue, Girls-only show pink, and Co-ed show purple. Use the Boys/Girls/Both dropdown in the attendance list to filter who's shown, and type a last name in the jump box to scroll straight to that athlete.",
+      "calendar_tab": "Click the 📅 icon to add a month tab, then click any day to take attendance, create a dual/tournament (same as Roster + Add Bout), or add a custom calendar note. Every wrestler starts each day as unmarked/unknown — use 'Mark All Present' for a normal practice day, then adjust exceptions, or mark athletes individually. A day's attendance snapshot (e.g. '8/10 in attendance - 1 exc - 1 unk'; present+late count as in attendance) only appears once at least one wrestler has been marked for that day. Boys-only events show blue, Girls-only show pink, and Co-ed show purple. Use the Boys/Girls/Both dropdown in the attendance list to filter who's shown, and type a last name in the jump box to scroll straight to that athlete.",
       "roster_events": "Schedule dual meets and tournaments from the above button. Set the date, type, division, and competition level, then use the clock fields for weigh-in and match start times. Adding an opponent roster here is optional but recommended — those names become selectable opponents on the Scout page, so you are not typing them mid-match. The Set Active button sets the event as the active scope to that dual/tournament for stats and scoring. You can also change the Active event from the Event Drop-Down menu located in the Top-Bar.",
       "scout_manual": "Interactive real-time scoring pad. Track offensive and defensive executions, set position choices at period breaks, and tag ties, setups, and finishes for full root-cause analysis. Keyboard (Scout tab): Space play/pause · J / ← rewind 3s · L / → forward 3s · [ ] frame step 0.1s · 1/2/3 set period P1/P2/P3. Timestamps use tenths (MM:SS.s) for sharper auto-clips.",
       "scout_modifiers": "Modifiers record ties/setups, finishes, and rides per wrestler. Apply to Our (green) or Opp (red). Logged as Opp: … Our: … so coaches and AI can tell who did what. Switch tabs for Ties, Finishes, and Rides.",
@@ -10728,24 +10758,67 @@ function pauseVideoAndGetTime() {
       return "";
     }
 
-    /** Parse official match-clock pin time (MM:SS) to seconds for ranking. Not video timestamp. */
+    /** Parse official match-clock pin time to total seconds for ranking.
+     * Accepts: "0:45", "1:05", "1:05.5", "45", "45s", "0.45" (rare), and leading/trailing junk.
+     * Not intended for long video playhead times (those are filtered when > ~20 min).
+     */
     function parseMatchClockToSeconds(v) {
-      const raw = String(v == null ? "" : v).trim();
+      if (v == null) return null;
+      if (typeof v === "number" && isFinite(v) && v >= 0) {
+        // Plain seconds number (e.g. 45) — treat as match-clock seconds if under 20 minutes
+        return v <= 1200 ? v : null;
+      }
+      let raw = String(v).trim();
       if (!raw) return null;
+      // Strip common wrappers: "Pin 0:45", "P2 1:12", "(0:32)"
+      raw = raw.replace(/^[Pp]in\s*/i, "").replace(/^[Pp]\d\s*/i, "").replace(/[()]/g, "").trim();
       const norm = (typeof normalizeClockTime === "function") ? (normalizeClockTime(raw) || raw) : raw;
-      const m = /^(\d{1,2}):(\d{1,2})(?:\.(\d))?$/.exec(norm);
-      if (!m) return null;
-      const mins = parseInt(m[1], 10);
-      const secs = Math.min(59, parseInt(m[2], 10));
-      const tenths = m[3] ? (parseInt(m[3], 10) / 10) : 0;
-      if (isNaN(mins) || isNaN(secs)) return null;
-      return mins * 60 + secs + tenths;
+      // MM:SS or M:SS(.t)
+      let m = /^(\d{1,2}):(\d{1,2})(?:\.(\d))?$/.exec(norm);
+      if (m) {
+        const mins = parseInt(m[1], 10);
+        const secs = Math.min(59, parseInt(m[2], 10));
+        const tenths = m[3] ? (parseInt(m[3], 10) / 10) : 0;
+        if (isNaN(mins) || isNaN(secs)) return null;
+        return mins * 60 + secs + tenths;
+      }
+      // Bare seconds: "45", "45s", "32.5"
+      m = /^(\d{1,4}(?:\.\d+)?)\s*s?$/i.exec(norm);
+      if (m) {
+        const n = parseFloat(m[1]);
+        if (!isFinite(n) || n < 0) return null;
+        // Guard against video timestamps stored as plain large numbers
+        if (n > 1200) return null;
+        return n;
+      }
+      return null;
+    }
+
+    /** Locate official fall time string for a pin match (match.fallTime, pinEv.fallTime, any pin-like event). */
+    function findPinFallTimeClock(season, match, pinEv) {
+      if (pinEv && pinEv.fallTime) return String(pinEv.fallTime);
+      if (match && match.fallTime) return String(match.fallTime);
+      try {
+        const evs = (typeof getEventsForMatch === "function")
+          ? getEventsForMatch(season, match)
+          : ((match && match.events) || []);
+        for (let i = 0; i < (evs || []).length; i++) {
+          const e = evs[i];
+          if (!e) continue;
+          if (e.fallTime && (typeof isPinLikeEvent !== "function" || isPinLikeEvent(e))) return String(e.fallTime);
+        }
+        // Any event on this match with fallTime (bout-sheet may attach it loosely)
+        for (let i = 0; i < (evs || []).length; i++) {
+          if (evs[i] && evs[i].fallTime) return String(evs[i].fallTime);
+        }
+      } catch (e) {}
+      return "";
     }
 
     /**
      * Fastest official pin time for a wrestler this season.
      * mode "our" = they pinned someone (win by pin); "against" = they were pinned (loss by pin).
-     * Uses manually entered fallTime only — never event.timestamp / video playhead.
+     * Prefers manually entered fallTime; if missing, falls back to pin event match-clock-like timestamp under 20 min.
      * Returns { sec, clock } or null.
      */
     function getFastestOfficialPinForWrestler(wrestlerId, mode) {
@@ -10765,10 +10838,17 @@ function pauseVideoAndGetTime() {
         if (!r || r.method !== "pin") return;
         if (mode === "our" && r.result !== "win") return;
         if (mode === "against" && r.result !== "loss") return;
-        const clock = (typeof getOfficialFallTime === "function")
-          ? getOfficialFallTime(r.pinEv, m)
-          : (m.fallTime || (r.pinEv && r.pinEv.fallTime) || "");
-        const sec = parseMatchClockToSeconds(clock);
+        let clock = findPinFallTimeClock(season, m, r.pinEv);
+        let sec = parseMatchClockToSeconds(clock);
+        // Fallback: short pin event timestamp that looks like a match clock (not a long video offset)
+        if (sec == null && r.pinEv) {
+          const ts = r.pinEv.timestamp != null ? r.pinEv.timestamp : r.pinEv.ts;
+          const tsSec = parseMatchClockToSeconds(ts);
+          if (tsSec != null && tsSec <= 600) {
+            sec = tsSec;
+            clock = String(ts).trim();
+          }
+        }
         if (sec == null) return;
         if (bestSec == null || sec < bestSec) {
           bestSec = sec;
@@ -15044,7 +15124,26 @@ function computeRawStatsBundle(wrestlerId) {
         if (n === 5) return ["5-Point NF", "Near Fall 5", "NF5"];
         return [];
       };
-      const countNf = (n, dir, outcome) => nfNames(n).reduce((s, m) => s + countMove("Near Fall / Pin", m, dir, outcome), 0);
+      const countNf = (n, dir, outcome) => {
+        const names = nfNames(n);
+        let c = names.reduce((s, m) => s + countMove("Near Fall / Pin", m, dir, outcome), 0);
+        // Exposure / Pin (FS/GR) and alternate labels
+        c += names.reduce((s, m) => s + countMove("Exposure / Pin", m, dir, outcome), 0);
+        // Turns that logged NF points for this value
+        c += events.filter(e => {
+          if (!e) return false;
+          if (e.category !== "Turns") return false;
+          if (dir && e.direction !== dir) return false;
+          if (outcome && e.outcome !== outcome) return false;
+          const label = String(e.move || "") + " " + String(e.detail || "") + " " + String(e.finish || "");
+          if (typeof isPinLikeEvent === "function" && isPinLikeEvent(e)) return false;
+          if (names.some(nm => label.indexOf(nm) >= 0)) return true;
+          const pts = Number(e.points) || 0;
+          if (pts === n && /nf|near\s*fall|exposure|\d\s*[- ]?\s*point/i.test(label)) return true;
+          return false;
+        }).length;
+        return c;
+      };
       const td = countMove("Takedown", null, "offense", "success");
       const tdAgainst = countMove("Takedown", null, "defense", "fail");
       const nf2 = countNf(2, "offense", "success"), nf3 = countNf(3, "offense", "success"), nf4 = countNf(4, "offense", "success"), nf5 = countNf(5, "offense", "success");
@@ -16074,15 +16173,36 @@ function computeRawStatsBundle(wrestlerId) {
         return true;
       }).length;
       const td = countMove("Takedown", "offense", "success");
-      // Near-fall points only (exclude pin/fall terminal events)
+      // Near falls: category Near Fall / Pin OR Exposure / Pin OR Turns that award NF points.
+      // Matches leaderboard "Near Fall Exposures" spirit — pins/falls excluded.
+      const isNearFallEvent = (e) => {
+        if (!e) return false;
+        if (typeof isPinLikeEvent === "function" && isPinLikeEvent(e)) return false;
+        const cat = String(e.category || "");
+        const label = String(e.move || e.detail || e.finish || "");
+        const pts = Number(e.points) || 0;
+        if (/^pin\s*\/?\s*fall$/i.test(label) || label === "Pin") return false;
+        // Explicit NF / exposure categories
+        if (cat === "Near Fall / Pin" || cat === "Exposure / Pin") {
+          if (/nf|near\s*fall|exposure|\d\s*[- ]?\s*point/i.test(label)) return true;
+          if (pts >= 2 && pts <= 5) return true;
+          // Any non-pin under NF category counts as near fall exposure
+          return true;
+        }
+        // Turns that resulted in near-fall points (common scoring path)
+        if (cat === "Turns") {
+          if (/nf|near\s*fall|\d\s*[- ]?\s*point\s*nf|exposure/i.test(label)) return true;
+          if (pts >= 2 && pts <= 5 && /nf|near|exposure|back/i.test(label + " " + String(e.detail || ""))) return true;
+          // Finish detail sometimes carries "2-Point NF"
+          if (/\d\s*[- ]?\s*point/i.test(String(e.detail || e.finish || ""))) return true;
+        }
+        return false;
+      };
       const nf = allMatchEvents.filter(e => {
         if (!e) return false;
         if (e.matchId && matchIds.size && !matchIds.has(e.matchId)) return false;
-        if (e.category !== "Near Fall / Pin") return false;
         if (e.direction !== "offense" || e.outcome !== "success") return false;
-        const label = String(e.move || e.detail || "");
-        if (/pin|fall/i.test(label) && !/near\s*fall|\bnf\b|\d\s*[- ]?\s*point/i.test(label)) return false;
-        return /nf|near\s*fall|\d\s*[- ]?\s*point/i.test(label) || /2|3|4|5/.test(label);
+        return isNearFallEvent(e);
       }).length;
       const rev = countMove("Reversal", "offense", "success");
       const esc = countMove("Escape", "offense", "success");
@@ -17589,17 +17709,19 @@ function computeRawStatsBundle(wrestlerId) {
         else if (rec.status === "late") late++;
         else unknown++;
       });
+      // "In attendance" = present + late (late still counts as being at practice)
+      const inAttendance = present + late;
       let label = "";
       if (hasAtt) {
-        label = present + "/" + total + " in attendance";
+        label = inAttendance + "/" + total + " in attendance";
         const extras = [];
         if (excused) extras.push(excused + " exc");
         if (late) extras.push(late + " late");
         if (absent) extras.push(absent + " abs");
         if (unknown) extras.push(unknown + " unk");
-        if (extras.length) label += " - " + extras.join(", ");
+        if (extras.length) label += " - " + extras.join(" - ");
       }
-      return { present, total, excused, absent, late, unknown, hasAtt, label };
+      return { present, total, excused, absent, late, unknown, hasAtt, inAttendance, label };
     }
 
     function getWrestlerAttendanceStats(wrestlerId) {
@@ -18763,7 +18885,7 @@ ${helpIcon('admin_license_trial')}
                 Each coach uses their own Google account. Shares team folders as <strong>Editor</strong> so they can Save/Load. Shared folders appear under <strong>Shared with me</strong> (not My Drive) until they add a shortcut.
               </p>
               <textarea class="input" rows="3" style="width:100%; margin-bottom:8px; font-size:12px;" placeholder="coach1@gmail.com&#10;coach2@school.edu"
-                onchange="appConfig.coachShareEmails = this.value; persist();">${swEsc(appConfig.coachShareEmails || "")}</textarea>
+                onchange="appConfig.coachShareEmails = this.value; try { localStorage.setItem('sw-coach-share-emails', this.value); } catch(e){} persist();">${swEsc(appConfig.coachShareEmails || "")}</textarea>
               <button type="button" class="btn btn-gold" style="font-size:11px;" onclick="shareTeamFoldersWithCoaches()">Share with coaches (Editor)</button>
             </div>
 
@@ -18773,7 +18895,7 @@ ${helpIcon('admin_license_trial')}
                 Unlimited wrestlers. Enter each wrestler’s Gmail (one per line). Shares team data folders as <strong>Viewer</strong> (Load only). If Highlights is enabled, also grants <strong>Editor only</strong> on <em>Highlight Clips</em> and <em>Highlight Reels</em> — not Backups or other folders.
               </p>
               <textarea class="input" rows="4" style="width:100%; margin-bottom:8px; font-size:12px;" placeholder="wrestler1@gmail.com&#10;wrestler2@gmail.com"
-                onchange="appConfig.wrestlerShareEmails = this.value; persist();">${swEsc(appConfig.wrestlerShareEmails || "")}</textarea>
+                onchange="appConfig.wrestlerShareEmails = this.value; try { localStorage.setItem('sw-wrestler-share-emails', this.value); } catch(e){} persist();">${swEsc(appConfig.wrestlerShareEmails || "")}</textarea>
               <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); margin-bottom:8px;">
                 <input type="checkbox" ${(appConfig.wrestlerAllowHighlights ? "checked" : "")} onchange="appConfig.wrestlerAllowHighlights = this.checked; persist();" />
                 Allow wrestlers Highlights (page + Editor on highlight folders when you share)
