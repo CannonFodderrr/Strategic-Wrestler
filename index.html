@@ -12510,9 +12510,20 @@ async function testClipServerConnection() {
     }
 
     function openMatchLog(matchId) {
+      if (!matchId) {
+        toast("No match selected.", "info", 3000);
+        return;
+      }
       viewingMatchId = matchId;
       activeModal = "match-log";
-      render();
+      try {
+        if (typeof renderModal === "function") renderModal();
+        else render();
+      } catch (e) {
+        console.warn("openMatchLog render failed", e);
+        try { render(); } catch (e2) {}
+        toast("Could not open Match Log: " + (e && e.message ? e.message : e), "error", 6000);
+      }
     }
 
     /** Season Match Ledger: Match Log preferred; Manual Entry only if not yet scored. */
@@ -12672,7 +12683,7 @@ async function testClipServerConnection() {
                       <td><strong>${swEsc(m.opponent)}</strong></td>
                       <td>${swEsc(m.level)}</td>
                       <td style="font-weight:700; color:${resultStr === 'WIN' ? 'var(--green)' : 'var(--red)'};">${swEsc(resultStr)}</td>
-                      <td style="font-family:monospace; font-weight:700;" onclick="event.stopPropagation();">${outcomeDisplay}</td>
+                      <td style="font-family:monospace; font-weight:700;">${outcomeDisplay}</td>
                     </tr>
                   `;
                 }).join('')}
@@ -12921,7 +12932,7 @@ async function testClipServerConnection() {
       const season = getActiveSeason();
       if (!season) return;
 
-      // Empty weight / no match id → create via Manual Entry
+      // Empty weight / no match id → Manual Entry to start the bout
       if (!matchId) {
         openBoutSheetNameEditor("", weight || "", "our");
         return;
@@ -12929,25 +12940,23 @@ async function testClipServerConnection() {
 
       const match = (season.matches || []).find(m => m.id === matchId);
       if (!match) {
-        openBoutSheetNameEditor(matchId, weight || "", "our");
+        // Stale id — try Manual Entry for the weight slot
+        openBoutSheetNameEditor("", weight || "", "our");
         return;
       }
 
-      // Preferred: Match Log when any scoring events exist
-      const evs = (typeof getEventsForMatch === "function") ? getEventsForMatch(season, match) : [];
-      if (evs && evs.length) {
+      // Always prefer Match Log for any existing match (empty log is OK — shows result header).
+      // Manual Entry only when truly unscored AND user is filling a blank (handled above).
+      const hasScore = (typeof matchHasSavedScoring === "function" && matchHasSavedScoring(season, match))
+        || ((typeof getEventsForMatch === "function") && getEventsForMatch(season, match).length > 0)
+        || (Array.isArray(match.events) && match.events.length > 0);
+
+      if (hasScore) {
         openMatchLog(matchId);
         return;
       }
 
-      // Scored via quickResult only (no event list) — still show Match Log shell if possible,
-      // otherwise Manual Entry in view-only so we don't wipe the result.
-      if (typeof matchHasSavedScoring === "function" && matchHasSavedScoring(season, match)) {
-        openMatchLog(matchId);
-        return;
-      }
-
-      // Unscored match — allow Manual Entry
+      // Match shell exists but no scoring yet → allow Manual Entry
       openBoutSheetNameEditor(matchId, weight || (match.assignedWeight || match.weightClass || ""), "our");
     }
 
@@ -15607,16 +15616,7 @@ function computeRawStatsBundle(wrestlerId) {
               </button>
             </div>
 
-            ${statsMode === 'stats' ? `
-              <div style="display:flex; gap:6px; align-items:center; flex:1; justify-content:flex-end;">
-                <span class="sec-label">Viewing:</span>
-                <select class="select" style="margin-bottom:0; max-width:320px; font-size:12px; font-weight:700;" onchange="if (this.value === '__TEAM__') { statsShowTeam = true; } else { statsShowTeam = false; setActiveWrestler(this.value); } try { loadAiTrainingPlanForSubject(); } catch (e) {} render();">
-                  <option value="__TEAM__" ${statsShowTeam ? 'selected' : ''}>🏆 Entire Team (Compiled)</option>
-                  ${boysOptions.length ? `<optgroup label="Boys">${boysOptions.map(w => `<option value="${swEsc(w.id)}" ${!statsShowTeam && activeW && w.id === activeW.id ? 'selected' : ''}>${swEsc(w.name)} — ${swEsc(w.weightClass)} lbs (${swEsc(w.level)})</option>`).join('')}</optgroup>` : ''}
-                  ${girlsOptions.length ? `<optgroup label="Girls">${girlsOptions.map(w => `<option value="${swEsc(w.id)}" ${!statsShowTeam && activeW && w.id === activeW.id ? 'selected' : ''}>${swEsc(w.name)} — ${swEsc(w.weightClass)} lbs (${swEsc(w.level)})</option>`).join('')}</optgroup>` : ''}
-                </select>
-              </div>
-            ` : statsMode === 'leaderboard' ? `
+            ${statsMode === 'leaderboard' ? `
               <div style="display:flex; gap:6px; align-items:center;">
                 <span class="sec-label">Division:</span>
                 <select class="select" style="margin-bottom:0; font-size:12px; font-weight:700; width:auto;" onchange="leaderboardDivision = this.value; render();">
@@ -15700,8 +15700,14 @@ function computeRawStatsBundle(wrestlerId) {
         ` : `
           <div class="card">
             <div class="card-title" style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:space-between;">
-              <span style="display:flex; align-items:center; gap:6px;">
+              <span style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <span>${swEsc(titleText)}</span>
+                <select class="select" style="margin-bottom:0; max-width:280px; font-size:12px; font-weight:700; width:auto;" title="Viewing"
+                  onchange="if (this.value === '__TEAM__') { statsShowTeam = true; } else { statsShowTeam = false; setActiveWrestler(this.value); } try { loadAiTrainingPlanForSubject(); } catch (e) {} render();">
+                  <option value="__TEAM__" ${statsShowTeam ? 'selected' : ''}>🏆 Entire Team (Compiled)</option>
+                  ${boysOptions.length ? `<optgroup label="Boys">${boysOptions.map(w => `<option value="${swEsc(w.id)}" ${!statsShowTeam && activeW && w.id === activeW.id ? 'selected' : ''}>${swEsc(w.name)} — ${swEsc(w.weightClass)} lbs (${swEsc(w.level)})</option>`).join('')}</optgroup>` : ''}
+                  ${girlsOptions.length ? `<optgroup label="Girls">${girlsOptions.map(w => `<option value="${swEsc(w.id)}" ${!statsShowTeam && activeW && w.id === activeW.id ? 'selected' : ''}>${swEsc(w.name)} — ${swEsc(w.weightClass)} lbs (${swEsc(w.level)})</option>`).join('')}</optgroup>` : ''}
+                </select>
                 ${helpIcon('stats_proficiency')}
               </span>
               <span style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -16143,12 +16149,30 @@ function computeRawStatsBundle(wrestlerId) {
       if (!mid) return Array.isArray(match.events) ? match.events.slice() : [];
       const fromSeason = ((season && season.events) || []).filter(e => e && e.matchId === mid);
       const fromMatch = Array.isArray(match.events) ? match.events.filter(Boolean) : [];
-      if (!fromSeason.length) return fromMatch.slice();
-      if (!fromMatch.length) return fromSeason;
-      // Merge by id (season list wins on conflict) so bout-sheet + scout events both surface
+      // Fallback: events stored under wrestler+bout when matchId drifted (rescored / recreated match)
+      let fromPair = [];
+      if (!fromSeason.length && !fromMatch.length && match.wrestlerId && match.boutId) {
+        fromPair = ((season && season.events) || []).filter(e =>
+          e && e.wrestlerId === match.wrestlerId && e.boutId === match.boutId
+        );
+        // If multiple matches share wrestler+bout, only use pair fallback when unique to this match
+        const siblingIds = ((season && season.matches) || [])
+          .filter(m => m && m.wrestlerId === match.wrestlerId && m.boutId === match.boutId)
+          .map(m => m.id);
+        if (siblingIds.length > 1) {
+          // Prefer events already tagged with this match id only; avoid mixing duals slots
+          fromPair = fromPair.filter(e => !e.matchId || e.matchId === mid);
+        }
+      }
       const byId = new Map();
-      fromMatch.forEach(e => { if (e && e.id) byId.set(e.id, e); else byId.set("m_" + byId.size, e); });
-      fromSeason.forEach(e => { if (e && e.id) byId.set(e.id, e); else byId.set("s_" + byId.size, e); });
+      const add = (e, prefix) => {
+        if (!e) return;
+        if (e.id) byId.set(e.id, e);
+        else byId.set(prefix + byId.size, e);
+      };
+      fromMatch.forEach(e => add(e, "m_"));
+      fromSeason.forEach(e => add(e, "s_"));
+      fromPair.forEach(e => add(e, "p_"));
       return Array.from(byId.values());
     }
 
@@ -21701,22 +21725,37 @@ const aiBody = `
         if (!match) {
           viewingMatchId = null;
           activeModal = null;
-        } else {
-          const w = season.roster.find(r => r.id === match.wrestlerId);
-          const bout = season.bouts.find(b => b.id === match.boutId);
-          const evs = ((typeof getEventsForMatch === "function")
+          root.innerHTML = "";
+          return;
+        }
+        try {
+          const w = (season.roster || []).find(r => r.id === match.wrestlerId);
+          const bout = (season.bouts || []).find(b => b.id === match.boutId);
+          let evs = [];
+          try {
+            evs = ((typeof getEventsForMatch === "function")
               ? getEventsForMatch(season, match)
               : (season.events || []).filter(e => e.matchId === match.id)
-            ).slice()
-            .sort((a, b) => {
-              const sa = (a.videoTimeSec != null) ? a.videoTimeSec : parseVideoTimestampToSec(a.timestamp);
-              const sb = (b.videoTimeSec != null) ? b.videoTimeSec : parseVideoTimestampToSec(b.timestamp);
+            ).slice();
+          } catch (eGet) { console.warn("getEventsForMatch", eGet); evs = []; }
+          try {
+            evs.sort((a, b) => {
+              const sa = (a && a.videoTimeSec != null) ? a.videoTimeSec : (typeof parseVideoTimestampToSec === "function" ? parseVideoTimestampToSec(a && a.timestamp) : null);
+              const sb = (b && b.videoTimeSec != null) ? b.videoTimeSec : (typeof parseVideoTimestampToSec === "function" ? parseVideoTimestampToSec(b && b.timestamp) : null);
               if (sa != null && sb != null && sa !== sb) return sa - sb;
               if (sa != null && sb == null) return -1;
               if (sa == null && sb != null) return 1;
-              return (a.ts || 0) - (b.ts || 0);
+              return ((a && a.ts) || 0) - ((b && b.ts) || 0);
             });
-          const r = classifyMatchResult(evs);
+          } catch (eSort) { /* keep unsorted */ }
+          let r = { ourP: 0, oppP: 0, result: "tie", method: "decision", pinEv: null };
+          try {
+            r = (typeof resolveMatchOutcome === "function")
+              ? resolveMatchOutcome(season, match)
+              : classifyMatchResult(evs);
+          } catch (eR) {
+            try { r = classifyMatchResult(evs); } catch (e2) {}
+          }
           const pinEv = r.pinEv;
           const pinClock = (typeof formatFallTimeDisplay === "function")
             ? (formatFallTimeDisplay(getOfficialFallTime(pinEv, match) || (pinEv && pinEv.fallTime)) || "")
@@ -21735,8 +21774,8 @@ const aiBody = `
                   <div>
                     <div class="card-title" style="margin-bottom:4px;">Match Log</div>
                     <div style="font-size:12px; color:var(--muted);">
-                      <strong style="color:var(--chalk);">${w ? swEsc(w.name) : "Unknown"}</strong>
-                      (${w ? w.weightClass + " lbs" : "—"}) vs <strong style="color:var(--chalk);">${swEsc(match.opponent || "Opponent")}</strong>
+                      <strong style="color:var(--chalk);">${swEsc((w && w.name) || match.wrestlerName || "Unknown")}</strong>
+                      (${swEsc((w && w.weightClass) || match.assignedWeight || match.weightClass || "—")}${((w && w.weightClass) || match.assignedWeight || match.weightClass) ? " lbs" : ""}) vs <strong style="color:var(--chalk);">${swEsc(match.opponent || match.opponentName || "Opponent")}</strong>
                     </div>
                     <div style="font-size:11px; color:var(--muted); margin-top:2px;">
                       ${swEsc(match.date) || (bout ? swEsc(bout.date) : "—")}
@@ -21790,6 +21829,18 @@ const aiBody = `
               </div>
             </div>
           `;
+          return;
+        } catch (eMl) {
+          console.warn("match-log modal", eMl);
+          root.innerHTML = `
+            <div class="modal-overlay" onclick="closeModal()">
+              <div class="modal-box" onclick="event.stopPropagation()" style="max-width:480px;">
+                <div class="card-title">Match Log</div>
+                <p style="color:var(--red); font-size:13px;">Could not render this match log.</p>
+                <p style="font-size:12px; color:var(--muted);">${swEsc(eMl && eMl.message ? eMl.message : String(eMl))}</p>
+                <button type="button" class="btn btn-gold" onclick="closeModal()">Close</button>
+              </div>
+            </div>`;
           return;
         }
       }
