@@ -21788,7 +21788,7 @@ const aiBody = `
                 </div>
 
                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
-                  ${pinEv ? `<button class="btn btn-gold" style="font-size:11px;" onclick="promptEditFallTime('${swJs(match.id)}')">Edit Pin Time (${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, m) || (pinEv && pinEv.fallTime)) || "—")))})</button>` : ""}
+                  ${pinEv ? `<button class="btn btn-gold" style="font-size:11px;" onclick="promptEditFallTime('${swJs(match.id)}')">Edit Pin Time (${swEsc(((formatFallTimeDisplay(getOfficialFallTime(pinEv, match) || (pinEv && pinEv.fallTime)) || "—")))})</button>` : ""}
                   ${(bout && bout.finalized)
                     ? `<button class="btn btn-red" style="font-size:11px; opacity:0.45; cursor:not-allowed;" disabled title="Event is finalized — reopen the dual to delete matches">Delete Match (Locked)</button>`
                     : `<button class="btn btn-red" style="font-size:11px;" onclick="deleteMatch('${swJs(match.id)}')">Delete Match</button>`}
